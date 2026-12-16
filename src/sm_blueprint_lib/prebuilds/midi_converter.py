@@ -24,12 +24,26 @@ class MidiSchedule:
     this note at this tick". The same (channel, note) never appears twice in the same tick.
     event_times: for each event, its exact time in game ticks before rounding down to a
     whole tick (and before moving re-attacks). Used to find repeated passages.
+    event_beats: for each event, its position in the music, in beats (MIDI ticks / ticks per beat).
+    beat_map: (beat, game tick, game ticks per beat) at the start and at every tempo change,
+    to convert beats to game ticks.
     """
     notes_per_channel: dict[int, list[int]]
     program_per_channel: dict[int, int]
     events: list[tuple[int, int, int]]
     length_seconds: float
     event_times: list[float] = field(default_factory=list)
+    event_beats: list[float] = field(default_factory=list)
+    beat_map: list[tuple[float, float, float]] = field(default_factory=list)
+
+    def beat_to_tick(self, beat: float) -> float:
+        """Exact game tick (not rounded) of a position in beats."""
+        start, tick, ticks_per_beat = self.beat_map[0]
+        for entry in self.beat_map[1:]:
+            if entry[0] > beat:
+                break
+            start, tick, ticks_per_beat = entry
+        return tick + (beat - start) * ticks_per_beat
 
     @property
     def channels(self) -> list[int]:
@@ -103,11 +117,27 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
     mid = MidiFile(midi_file, clip=True)
 
     length = mid.length
-    all_messages = [msg for msg in _to_abstime(
-        mid) if not msg.is_meta and hasattr(msg, "channel") and not (hasattr(msg, "note") and msg.channel == 9 and msg.note > 87)]
 
     def to_real_tick(seconds: float) -> float:
         return seconds * TICKS_PER_SECOND * 1 / speed
+
+    # Position in beats of every message, and the tempo map (beat -> game tick)
+    timed_messages = list(_to_abstime(mid))
+    beat_of = {}
+    beat_map = [(0.0, 0.0, 500000 / 1e6 * TICKS_PER_SECOND / speed)]  # MIDI default: 120 BPM
+    midi_tick = 0
+    for msg, raw in zip(timed_messages, mid.merged_track):
+        midi_tick += raw.time
+        beat = midi_tick / mid.ticks_per_beat
+        beat_of[id(msg)] = beat
+        if msg.type == "set_tempo":
+            entry = (beat, to_real_tick(msg.time), msg.tempo / 1e6 * TICKS_PER_SECOND / speed)
+            if beat_map[-1][0] == beat:
+                beat_map[-1] = entry
+            else:
+                beat_map.append(entry)
+
+    all_messages = [msg for msg in timed_messages if not msg.is_meta and hasattr(msg, "channel") and not (hasattr(msg, "note") and msg.channel == 9 and msg.note > 87)]
 
     def to_tick(seconds: float) -> int:
         return math.floor(to_real_tick(seconds))
@@ -176,9 +206,10 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
     print(f"channels: {channels}")
 
     note_sets = {chan: set(notes) for chan, notes in notes_per_channel.items()}
-    events: list[tuple[int, int, int, float]] = []
+    events: list[tuple[int, int, int, float, float]] = []
     last_toggle: dict[tuple[int, int], int] = {}
     real_tick = 0.0
+    beat = 0.0
 
     def toggle(tick: int, chan: int, note: int):
         # Notes outside the channel's set (e.g. bent past 0..127) have no Totebot
@@ -189,7 +220,7 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         # Only that note is delayed; the rest of the song keeps its timing.
         tick = max(tick, last_toggle.get((chan, note), -1) + 1)
         last_toggle[(chan, note)] = tick
-        events.append((tick, chan, note, real_tick))
+        events.append((tick, chan, note, real_tick, beat))
 
     states = {chan: {
         "sustain": False,
@@ -203,6 +234,7 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         state = states[chan]
         tick = to_tick(msg.time)
         real_tick = to_real_tick(msg.time)
+        beat = beat_of[id(msg)]
         is_note_off = msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0)
         is_note_on = msg.type == "note_on" and not is_note_off
 
@@ -263,7 +295,7 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
     events.sort()
     return MidiSchedule(notes_per_channel, program_per_channel,
                         [event[:3] for event in events], length,
-                        [event[3] for event in events])
+                        [event[3] for event in events], [event[4] for event in events], beat_map)
 
 
 # ---------------------------------------------------------------------------

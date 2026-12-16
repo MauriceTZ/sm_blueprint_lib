@@ -15,6 +15,7 @@ import contextlib
 import glob
 import io
 import os
+import random
 import tempfile
 from collections import defaultdict
 
@@ -183,10 +184,12 @@ def run_cases(tmp: str) -> bool:
     return ok
 
 
-def make_loop_song(path: str, bars: int = 32):
+def make_loop_song(path: str, bars: int = 32, jitter: int = 0):
     """A drum beat and a bass riff that repeat, at 113 BPM so an eighth note lasts 10.6 game
-    ticks: the copies only repeat exactly before rounding to whole ticks."""
+    ticks: the copies only repeat exactly before rounding to whole ticks.
+    jitter: move every note on/off up to this many MIDI ticks early or late, like a player."""
     eighth = BEAT // 2
+    rng = random.Random(1)
     messages = []
     for bar in range(bars):
         start = bar * 4 * BEAT
@@ -201,6 +204,8 @@ def make_loop_song(path: str, bars: int = 32):
             t = start + i * BEAT
             messages += [(t, Message("note_on", channel=1, note=note, velocity=100)),
                          (t + BEAT - 10, Message("note_off", channel=1, note=note))]
+    if jitter:
+        messages = [(max(0, t + rng.randint(-jitter, jitter)), msg) for t, msg in messages]
     make_midi(path, messages, tempo=round(60_000_000 / 113))
 
 
@@ -219,16 +224,30 @@ def run_compression_cases(tmp: str) -> bool:
         if not spread:
             ok &= check_layout(bp, "loop song compress=True layout")
 
+    # A hand-played version: every note up to 20 MIDI ticks (about 0.9 game ticks) off
+    played = os.path.join(tmp, "loop_played.mid")
+    make_loop_song(played, jitter=20)
+    plain, _ = convert(played)
+    player, bp = convert(played, compress=True)
+    if player.plan is None or len(player.timers) > 0.4 * len(plain.timers):
+        print(f"  FAIL hand-played loop song: {len(player.timers)} timers vs {len(plain.timers)} plain")
+        return False
+    ok &= check_circuit(player, bp, f"hand-played loop song compress=True (plain chain: {len(plain.timers)} timers)",
+                        max_allowed_error=2)
+
     # Force patterns with more callers than one OR accepts, so their entry needs two OR levels
     saved = midi_compression.ENTRY_CAPACITY
-    midi_compression.ENTRY_CAPACITY = 8
     try:
-        player, bp = convert(path, compress=True)
+        for capacity in (2, 3, 4, 8):
+            midi_compression.ENTRY_CAPACITY = capacity
+            player, bp = convert(path, compress=True)
+            if player.plan and any(p.entry_depth == 2 for p in player.plan.patterns.values()):
+                break
+        else:
+            print("  FAIL two-level entry: no plan has a pattern with that many callers")
+            return False
     finally:
         midi_compression.ENTRY_CAPACITY = saved
-    if not player.plan or not any(p.entry_depth == 2 for p in player.plan.patterns.values()):
-        print("  FAIL two-level entry: the plan has no pattern with that many callers")
-        return False
     ok &= check_circuit(player, bp, f"loop song with two-level entries ({player.plan.entry_count} entry gates)",
                         max_allowed_error=2)
     ok &= check_layout(bp, "loop song with two-level entries layout")
@@ -244,7 +263,7 @@ if __name__ == "__main__":
         results.append(run_compression_cases(tmp))
 
     print("Demo MIDIs:")
-    for path in sorted(glob.glob(os.path.join("demo_MIDIs", "*.mid"))):
+    for path in sorted(glob.glob(os.path.join("demo_MIDIs", "*.[mM][iI][dD]"))):
         name = os.path.basename(path)
         for options in (dict(doglitchweld=True), dict(doglitchweld=False, dosustain=True)):
             player, bp = convert(path, **options)
