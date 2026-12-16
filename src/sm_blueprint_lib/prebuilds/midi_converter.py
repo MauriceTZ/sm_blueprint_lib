@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pprint import pp
 
 from mido import MidiFile
@@ -10,6 +10,7 @@ from ..parts import LogicGate, Timer, TotebotHead_Bass, TotebotHead_Blip, Totebo
 from ..utils import _old_connect
 from ..constants import TICKS_PER_SECOND
 from ..pos import Pos
+from .midi_compression import CompressionPlan, plan_compression
 
 # Largest setting a single Timer accepts: 59 seconds + 40 ticks = 2400 ticks.
 MAX_TIMER_SETTING = 59 * TICKS_PER_SECOND + 40
@@ -21,11 +22,14 @@ class MidiSchedule:
 
     events: sorted (tick, channel, note) triples. Each one means "toggle the XOR latch of
     this note at this tick". The same (channel, note) never appears twice in the same tick.
+    event_times: for each event, its exact time in game ticks before rounding down to a
+    whole tick (and before moving re-attacks). Used to find repeated passages.
     """
     notes_per_channel: dict[int, list[int]]
     program_per_channel: dict[int, int]
     events: list[tuple[int, int, int]]
     length_seconds: float
+    event_times: list[float] = field(default_factory=list)
 
     @property
     def channels(self) -> list[int]:
@@ -48,27 +52,42 @@ class MidiPlayer:
     # (channel, note) -> XOR latch that drives the Totebot head(s) of that note
     latches: dict[tuple[int, int], LogicGate]
     timers: list[Timer]
-    # Ticks from the button press until an event scheduled at tick 0 toggles its latch:
-    # button -> AND pulse (1) -> first Timer (1) -> OR buffer (1) -> XOR latch (1)
+    # (tick, channel, note) toggles the circuit plays. Equal to schedule.events, except with
+    # compress=True, where a toggle can be a tick or two away from it.
+    events: list[tuple[int, int, int]] | None = None
+    # Ticks from the button press until an event at tick 0 toggles its latch:
+    # button -> AND pulse (1) -> first Timer (1) -> OR buffer (1) -> XOR latch (1),
+    # plus the warm-up of the patterns that start the song when compress=True
     start_delay: int = 4
+    plan: CompressionPlan | None = None  # pattern layout used with compress=True
+
+    def __post_init__(self):
+        if self.events is None:
+            self.events = self.schedule.events
 
 
 def midi_converter(bp: Blueprint, midi_file: str, *,
                    noblip=False, doglitchweld=False, dosustain=False,
                    transpose=0, color="00FFFF",
                    tryImitateInstruments=True, speed=1.0, rebalance_volumes=True,
-                   color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF") -> MidiPlayer:
+                   color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF",
+                   compress=False, compress_max_error=2) -> MidiPlayer:
     """Convert a MIDI file into Totebot heads driven by a Timer chain.
 
     It runs in two stages: schedule_midi() turns the MIDI file into toggle events (game ticks),
     then build_midi_player() turns those events into parts.
+
+    compress=True stores every repeated passage once as its own Timer chain (see
+    midi_compression.py), which saves Timers. Each toggle then plays at most
+    compress_max_error ticks away from where the uncompressed circuit plays it.
     """
     schedule = schedule_midi(midi_file, dosustain=dosustain, speed=speed)
     return build_midi_player(bp, schedule,
                              noblip=noblip, doglitchweld=doglitchweld, transpose=transpose, color=color,
                              tryImitateInstruments=tryImitateInstruments, rebalance_volumes=rebalance_volumes,
                              color_percussion=color_percussion, color_bass=color_bass,
-                             color_synth=color_synth, color_blip=color_blip)
+                             color_synth=color_synth, color_blip=color_blip,
+                             compress=compress, compress_max_error=compress_max_error)
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +106,11 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
     all_messages = [msg for msg in _to_abstime(
         mid) if not msg.is_meta and hasattr(msg, "channel") and not (hasattr(msg, "note") and msg.channel == 9 and msg.note > 87)]
 
+    def to_real_tick(seconds: float) -> float:
+        return seconds * TICKS_PER_SECOND * 1 / speed
+
     def to_tick(seconds: float) -> int:
-        return math.floor(seconds * TICKS_PER_SECOND * 1 / speed)
+        return math.floor(to_real_tick(seconds))
 
     # RATE LIMIT PITCHWHEEL EVENTS TO 40HZ (1 PER SM TICK)
     # DAWs often export hundreds of pitch bend micro-adjustments per second.
@@ -154,8 +176,9 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
     print(f"channels: {channels}")
 
     note_sets = {chan: set(notes) for chan, notes in notes_per_channel.items()}
-    events: list[tuple[int, int, int]] = []
+    events: list[tuple[int, int, int, float]] = []
     last_toggle: dict[tuple[int, int], int] = {}
+    real_tick = 0.0
 
     def toggle(tick: int, chan: int, note: int):
         # Notes outside the channel's set (e.g. bent past 0..127) have no Totebot
@@ -166,7 +189,7 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         # Only that note is delayed; the rest of the song keeps its timing.
         tick = max(tick, last_toggle.get((chan, note), -1) + 1)
         last_toggle[(chan, note)] = tick
-        events.append((tick, chan, note))
+        events.append((tick, chan, note, real_tick))
 
     states = {chan: {
         "sustain": False,
@@ -179,6 +202,7 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         chan = msg.channel
         state = states[chan]
         tick = to_tick(msg.time)
+        real_tick = to_real_tick(msg.time)
         is_note_off = msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0)
         is_note_on = msg.type == "note_on" and not is_note_off
 
@@ -237,7 +261,9 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         toggle(tick, chan, msg.note + state["pitch_offset"])
 
     events.sort()
-    return MidiSchedule(notes_per_channel, program_per_channel, events, length)
+    return MidiSchedule(notes_per_channel, program_per_channel,
+                        [event[:3] for event in events], length,
+                        [event[3] for event in events])
 
 
 # ---------------------------------------------------------------------------
@@ -247,8 +273,9 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
 def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
                       noblip=False, doglitchweld=False, transpose=0, color="00FFFF",
                       tryImitateInstruments=True, rebalance_volumes=True,
-                      color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF") -> MidiPlayer:
-    """Build the Totebot heads, their XOR latches and a Timer chain that plays schedule.events."""
+                      color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF",
+                      compress=False, compress_max_error=2) -> MidiPlayer:
+    """Build the Totebot heads, their XOR latches and the Timer chains that play schedule.events."""
     channels = schedule.channels
     notes_per_channel = schedule.notes_per_channel
     program_per_channel = schedule.program_per_channel
@@ -422,22 +449,6 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
             _old_connect(xors[chan][i][0], xors[chan][i][0])
 
     spread = not doglitchweld
-    timers = [Timer((0, 2, 0), "000000", (0, 0))]
-
-    def next_timer_pos():
-        index = len(timers)
-        return (index % (2 * length_creation) * spread, 2, 2 * (index // (2 * length_creation)) * spread)
-
-    def wait(gap: int):
-        # Delay the pulse by `gap` ticks. A Timer adds its setting + 1 tick.
-        setting = gap - 1
-        while setting > MAX_TIMER_SETTING:
-            timers.append(Timer(next_timer_pos(), "000000", (59, 40)))
-            setting -= MAX_TIMER_SETTING + 1
-        seconds, ticks = divmod(setting, TICKS_PER_SECOND)
-        if seconds > 59:  # Only when setting == 2400, which is (59 s, 40 ticks)
-            seconds, ticks = 59, ticks + TICKS_PER_SECOND
-        timers.append(Timer(next_timer_pos(), "000000", (seconds, ticks)))
 
     def connect_to_latch(timer: Timer, chan: int, note: int):
         buffer = xors[chan][notes_to_index[chan][note]]
@@ -451,29 +462,167 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
                 continue
             break
 
-    # One Timer per tick that has events; each one toggles the latches of its notes
-    current_tick = 0
-    for tick, chan, note in schedule.events:
-        if tick != current_tick:
-            wait(tick - current_tick)
-            current_tick = tick
-        connect_to_latch(timers[-1], chan, note)
-
     b = Button((-1, 2, 1), "000000")
     tick_gen = [LogicGate((0, 2, 0), "FF0000", 0, xaxis=-2, zaxis=-1),
                 LogicGate((0, 3, 0), "FF0000", 3, xaxis=-2, zaxis=-1)]
     _old_connect(b, tick_gen)
     tick_gen[1].connect(tick_gen[0])
-    _old_connect(tick_gen[0], timers[0])
-    _old_connect(timers, timers[1:])
+
+    plan = plan_compression(schedule, max_deviation=compress_max_error) if compress else None
+    if compress:
+        if plan is None:
+            print("compress: no pattern layout saves Timers, using the plain chain")
+        else:
+            print(f"compress: {len(plan.patterns)} patterns in {len(plan.mains)} stream(s), "
+                  f"{plan.timer_count} timers + {plan.entry_count} entry gates, max error {plan.max_deviation} ticks")
+
+    layout = _TimerLayout(2 * length_creation, spread)
+    entries = []
+    if plan is None:
+        # One Timer per tick that has events; each one toggles the latches of its notes
+        timers = [Timer(layout.next_pos(), "000000", (0, 0))]
+        current_tick = 0
+        for tick, chan, note in schedule.events:
+            if tick != current_tick:
+                timers += [Timer(layout.next_pos(), "000000", setting) for setting in _delay_settings(tick - current_tick)]
+                current_tick = tick
+            connect_to_latch(timers[-1], chan, note)
+        _old_connect(tick_gen[0], timers[0])
+        _old_connect(timers, timers[1:])
+        events, start_delay = schedule.events, 4
+    else:
+        timers, entries = _build_pattern_chains(plan, tick_gen[0], connect_to_latch, layout)
+        events, start_delay = plan.events, 4 + plan.shift
+
     for chan in channels:
         for i in range(len(notes_per_channel[chan])):
             _old_connect(xors[chan][i][1:], xors[chan][i][0])
-    bp.add(totebots.values(), xors.values(), timers, b, tick_gen)
+    bp.add(totebots.values(), xors.values(), timers, entries, b, tick_gen)
 
     latches = {(chan, note): xors[chan][notes_to_index[chan][note]][0]
                for chan in channels for note in notes_per_channel[chan]}
-    return MidiPlayer(schedule, b, latches, timers)
+    return MidiPlayer(schedule, b, latches, timers, events, start_delay, plan)
+
+
+def _delay_settings(gap: int) -> list[tuple[int, int]]:
+    """Timer settings (seconds, ticks) that delay a pulse by `gap` ticks in total.
+    A Timer adds its setting + 1 tick."""
+    settings = []
+    setting = gap - 1
+    while setting > MAX_TIMER_SETTING:
+        settings.append((59, 40))
+        setting -= MAX_TIMER_SETTING + 1
+    seconds, ticks = divmod(setting, TICKS_PER_SECOND)
+    if seconds > 59:  # Only when setting == 2400, which is (59 s, 40 ticks)
+        seconds, ticks = 59, ticks + TICKS_PER_SECOND
+    settings.append((seconds, ticks))
+    return settings
+
+
+class _TimerLayout:
+    """Places Timers (and entry gates) in rows of `width` slots on the timer plane (pos y = 2).
+
+    A Timer at pos (x, 2, z) fills cells (x, 1, z) and (x, 1, z + 1), so rows are 2 apart in z.
+    With glitch welding (spread = False) everything goes to the origin, as before.
+    """
+
+    def __init__(self, width: int, spread: bool):
+        self.width = max(width, 1)
+        self.spread = spread
+        self.slot = 0
+
+    def start_chain(self, size: int):
+        """Start a new chain: on a new row if it would not fit in what is left of this one,
+        otherwise after a one-slot gap so chains are easy to tell apart."""
+        used = self.slot % self.width
+        if used and (used + 1 + size > self.width):
+            self.slot += self.width - used
+        elif used:
+            self.slot += 1
+
+    def start_row(self):
+        if self.slot % self.width:
+            self.slot += self.width - self.slot % self.width
+
+    def next_pos(self):
+        x, row = self.slot % self.width, self.slot // self.width
+        self.slot += 1
+        return (x * self.spread, 2, 2 * row * self.spread)
+
+    def next_gate_pos(self):
+        # A LogicGate with xaxis=-2, zaxis=-1 fills the cell at pos + (-1, -1, 0)
+        x, y, z = self.next_pos()
+        return (x + self.spread, y, z)
+
+
+def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_to_latch, layout: _TimerLayout):
+    """Turn a CompressionPlan into Timer chains. Returns (timers, entry gates)."""
+    timers, entries = [], []
+
+    def build_chain(taps: dict, input_time: int, color: str):
+        """Timers so that a pulse entering at input_time fires each tap at its time.
+        Returns (first timer, {tap time: timer})."""
+        first, last, fired_at, previous = None, None, {}, input_time
+        for t in sorted(taps):
+            for setting in _delay_settings(t - previous):
+                timer = Timer(layout.next_pos(), color, setting)
+                if last is None:
+                    first = timer
+                else:
+                    last.connect(timer)
+                timers.append(timer)
+                last = timer
+            fired_at[t] = last
+            previous = t
+        return first, fired_at
+
+    def chain_size(taps: dict, input_time: int) -> int:
+        size, previous = 0, input_time
+        for t in sorted(taps):
+            size += len(_delay_settings(t - previous))
+            previous = t
+        return size
+
+    chains = []
+    # Main chains (one per stream, black), each on its own row, all started by the start pulse
+    for taps in plan.mains:
+        layout.start_row()
+        first, fired_at = build_chain(taps, -1 - plan.shift, "000000")
+        start_gate.connect(first)
+        chains.append((taps, fired_at))
+
+    # Patterns: [entry ORs (red)] then the chain, whose first timer (the head) fires 1 tick
+    # after a caller's pulse reaches it. Neighbouring patterns alternate two greys.
+    layout.start_row()
+    entry_of = {}
+    for index, (rule, pattern) in enumerate(plan.patterns.items()):
+        taps = {t + pattern.warmup: tap for t, tap in pattern.taps.items()}
+        n_entries = -(-pattern.callers // plan.entry_capacity) if pattern.buffered else 0
+        layout.start_chain(n_entries + chain_size(taps, -1))
+        gates = [LogicGate(layout.next_gate_pos(), "FF0000", 1, xaxis=-2, zaxis=-1) for _ in range(n_entries)]
+        head, fired_at = build_chain(taps, -1, ("333333", "666666")[index % 2])
+        for gate in gates:
+            gate.connect(head)
+        entries += gates
+        entry_of[rule] = (head, gates, [0])
+        chains.append((taps, fired_at))
+
+    # Wire every tap to its latches and to the patterns it starts
+    for taps, fired_at in chains:
+        for t, tap in taps.items():
+            timer = fired_at[t]
+            for chan, note in tap.notes:
+                connect_to_latch(timer, chan, note)
+            for rule in tap.calls:
+                head, gates, used = entry_of[rule]
+                if gates:
+                    # Too many callers for one part: they go through OR gates (+1 tick, already
+                    # included in the pattern's lead)
+                    timer.connect(gates[used[0] // plan.entry_capacity])
+                    used[0] += 1
+                else:
+                    timer.connect(head)
+    return timers, entries
 
 
 def _midi_note_to_totebot_pitch(midi_note: int):

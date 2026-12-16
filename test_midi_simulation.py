@@ -1,8 +1,13 @@
 """Checks midi_converter without opening Scrap Mechanic.
 
 It builds the circuit, runs it in LogicSimulator and verifies that every note latch toggles
-exactly at the tick the schedule says. It also checks a few hand-made MIDI files whose
-expected result is known (sustain pedal, re-attack, pitch bend, a very long silence).
+exactly when it should. It also checks:
+- a few hand-made MIDI files whose expected result is known (sustain pedal, re-attack,
+  pitch bend, a very long silence);
+- compress=True: the circuit plays exactly its plan, and the plan stays within
+  compress_max_error ticks of the uncompressed schedule;
+- with doglitchweld=False, that no two parts share a cell (except the stacked Totebot heads
+  of layered instruments, which are placed together on purpose).
 
 Run from the repository root:  python test_midi_simulation.py
 """
@@ -11,10 +16,14 @@ import glob
 import io
 import os
 import tempfile
+from collections import defaultdict
 
+import glm
 from mido import Message, MetaMessage, MidiFile, MidiTrack
 
 from src.sm_blueprint_lib import *
+from src.sm_blueprint_lib.bases.parts.basetotebotheadpart import BaseTotebotHeadPart
+from src.sm_blueprint_lib.prebuilds import midi_compression
 from src.sm_blueprint_lib.simulator import LogicSimulator
 
 
@@ -28,18 +37,70 @@ def played_events(player: MidiPlayer, bp: Blueprint, press_tick: int = 10):
     return sorted((tick - offset, *latch_keys[pid]) for pid, changes in history.items() for tick, _ in changes)
 
 
-def check_circuit(player: MidiPlayer, bp: Blueprint, name: str) -> bool:
+def max_error(player: MidiPlayer) -> int:
+    """Worst distance, in ticks, between what the circuit plays and the uncompressed schedule.
+    Toggles of the same note are interchangeable, so they are paired in time order."""
+    expected, actual = defaultdict(list), defaultdict(list)
+    for t, c, n in player.schedule.events:
+        expected[(c, n)].append(t)
+    for t, c, n in player.events:
+        actual[(c, n)].append(t)
+    assert expected.keys() == actual.keys() and all(len(expected[k]) == len(actual[k]) for k in expected)
+    return max((abs(a - b) for k in expected for a, b in zip(sorted(actual[k]), expected[k])), default=0)
+
+
+def check_circuit(player: MidiPlayer, bp: Blueprint, name: str, max_allowed_error: int = 0) -> bool:
     played = played_events(player, bp)
-    expected = player.schedule.events
-    if played == expected:
-        print(f"  OK   {name}: {len(expected)} toggles, {len(player.timers)} timers")
+    expected = player.events
+    error = max_error(player)
+    timers = sum(isinstance(p, Timer) for p in bp.bodies[0].childs)
+    if played == expected and error <= max_allowed_error:
+        extra = f", {len(player.plan.patterns)} patterns, max error {error} ticks" if player.plan else ""
+        print(f"  OK   {name}: {len(expected)} toggles, {timers} timers{extra}")
         return True
     missing = sorted(set(expected) - set(played))
-    extra = sorted(set(played) - set(expected))
-    print(f"  FAIL {name}: {len(missing)} missing, {len(extra)} unexpected")
+    unexpected = sorted(set(played) - set(expected))
+    print(f"  FAIL {name}: {len(missing)} missing, {len(unexpected)} unexpected, max error {error} ticks")
     print(f"       missing (first 5): {missing[:5]}")
-    print(f"       unexpected (first 5): {extra[:5]}")
+    print(f"       unexpected (first 5): {unexpected[:5]}")
     return False
+
+
+# ---------------------------------------------------------------------------
+# Layout: cells occupied by each part, with the placement math of the preview renderer
+# (translate(pos) * rotation(xaxis, zaxis) * translate(_box / 2) around a centred mesh)
+# ---------------------------------------------------------------------------
+
+def part_cells(part) -> list[tuple[int, int, int]]:
+    x, z = glm.vec3(), glm.vec3()
+    x[abs(part.xaxis) - 1] = glm.sign(part.xaxis)
+    z[abs(part.zaxis) - 1] = glm.sign(part.zaxis)
+    rotation = glm.mat4_cast(glm.quatLookAtLH(z, glm.cross(z, x)))
+    box, offset = glm.vec3(part._box), glm.vec3(part._offset)
+    corners = [rotation * glm.vec4(glm.vec3(cx * box.x, cy * box.y, cz * box.z) + offset, 1)
+               for cx in (0, 1) for cy in (0, 1) for cz in (0, 1)]
+    pos = (part.pos.x, part.pos.y, part.pos.z)
+    low = [round(min(c[i] for c in corners)) + pos[i] for i in range(3)]
+    high = [round(max(c[i] for c in corners)) + pos[i] for i in range(3)]
+    return [(i, j, k) for i in range(low[0], high[0]) for j in range(low[1], high[1]) for k in range(low[2], high[2])]
+
+
+def check_layout(bp: Blueprint, name: str) -> bool:
+    owners = defaultdict(list)
+    for part in bp.bodies[0].childs:
+        for cell in part_cells(part):
+            owners[cell].append(part)
+    clashes = [parts for parts in owners.values() if len(parts) > 1 and not (
+        # Layered instruments stack several Totebot heads in the same spot on purpose
+        all(isinstance(p, BaseTotebotHeadPart) for p in parts) and len({(p.pos.x, p.pos.y, p.pos.z) for p in parts}) == 1)]
+    cells = list(owners)
+    size = [max(c[i] for c in cells) - min(c[i] for c in cells) + 1 for i in range(3)]
+    if clashes:
+        print(f"  FAIL {name}: {len(clashes)} cells shared, e.g. {[type(p).__name__ for p in clashes[0]]}"
+              f" at {clashes[0][0].pos}")
+        return False
+    print(f"  OK   {name}: no overlapping parts, {size[0]}x{size[1]}x{size[2]} cells")
+    return True
 
 
 def convert(path: str, **options):
@@ -53,12 +114,12 @@ def convert(path: str, **options):
 # Hand-made MIDI files (120 BPM, 480 ticks per beat -> 1 beat = 0.5 s = 20 game ticks)
 # ---------------------------------------------------------------------------
 
-def make_midi(path: str, messages: list[tuple[int, Message]]):
+def make_midi(path: str, messages: list[tuple[int, Message]], tempo: int = 500000):
     """messages: (absolute MIDI tick, message)."""
     mid = MidiFile(ticks_per_beat=480)
     track = MidiTrack()
     mid.tracks.append(track)
-    track.append(MetaMessage("set_tempo", tempo=500000, time=0))
+    track.append(MetaMessage("set_tempo", tempo=tempo, time=0))
     now = 0
     for tick, msg in sorted(messages, key=lambda m: m[0]):
         track.append(msg.copy(time=tick - now))
@@ -121,16 +182,74 @@ def run_cases(tmp: str) -> bool:
     return ok
 
 
+def make_loop_song(path: str, bars: int = 32):
+    """A drum beat and a bass riff that repeat, at 113 BPM so an eighth note lasts 10.6 game
+    ticks: the copies only repeat exactly before rounding to whole ticks."""
+    eighth = BEAT // 2
+    messages = []
+    for bar in range(bars):
+        start = bar * 4 * BEAT
+        for i in range(8):
+            t = start + i * eighth
+            drums = [42] + ([36] if i in (0, 4) else []) + ([38] if i in (2, 6) else [])
+            for note in drums:
+                messages += [(t, Message("note_on", channel=9, note=note, velocity=100)),
+                             (t + eighth // 2, Message("note_off", channel=9, note=note))]
+        riff = [40, 40, 43, 45] if bar % 2 == 0 else [47, 45, 43, 40]
+        for i, note in enumerate(riff):
+            t = start + i * BEAT
+            messages += [(t, Message("note_on", channel=1, note=note, velocity=100)),
+                         (t + BEAT - 10, Message("note_off", channel=1, note=note))]
+    make_midi(path, messages, tempo=round(60_000_000 / 113))
+
+
+def run_compression_cases(tmp: str) -> bool:
+    ok = True
+    path = os.path.join(tmp, "loop.mid")
+    make_loop_song(path)
+    plain, plain_bp = convert(path)
+    for spread in (False, True):
+        player, bp = convert(path, compress=True, doglitchweld=spread)
+        if player.plan is None:
+            print("  FAIL loop song: compress=True found no patterns")
+            return False
+        ok &= check_circuit(player, bp, f"loop song compress=True doglitchweld={spread} "
+                            f"(plain chain: {len(plain.timers)} timers)", max_allowed_error=2)
+        if not spread:
+            ok &= check_layout(bp, "loop song compress=True layout")
+
+    # Force patterns with more callers than a head accepts, so they need entry OR gates
+    saved = midi_compression.ENTRY_CAPACITY
+    midi_compression.ENTRY_CAPACITY = 2
+    try:
+        player, bp = convert(path, compress=True)
+    finally:
+        midi_compression.ENTRY_CAPACITY = saved
+    if not player.plan or not player.plan.entry_count:
+        print("  FAIL entry gates: the plan did not use any")
+        return False
+    ok &= check_circuit(player, bp, f"loop song with entry gates ({player.plan.entry_count} gates)",
+                        max_allowed_error=2)
+    ok &= check_layout(bp, "loop song with entry gates layout")
+    return ok
+
+
 if __name__ == "__main__":
     results = []
-    print("Hand-made cases:")
     with tempfile.TemporaryDirectory() as tmp:
+        print("Hand-made cases:")
         results.append(run_cases(tmp))
+        print("Compression:")
+        results.append(run_compression_cases(tmp))
 
     print("Demo MIDIs:")
     for path in sorted(glob.glob(os.path.join("demo_MIDIs", "*.mid"))):
+        name = os.path.basename(path)
         for options in (dict(doglitchweld=True), dict(doglitchweld=False, dosustain=True)):
             player, bp = convert(path, **options)
-            results.append(check_circuit(player, bp, f"{os.path.basename(path)} {options}"))
+            results.append(check_circuit(player, bp, f"{name} {options}"))
+        player, bp = convert(path, compress=True)
+        results.append(check_circuit(player, bp, f"{name} compress=True", max_allowed_error=2))
+        results.append(check_layout(bp, f"{name} compress=True layout"))
 
     print("\nALL OK" if all(results) else "\nSOME CHECKS FAILED")

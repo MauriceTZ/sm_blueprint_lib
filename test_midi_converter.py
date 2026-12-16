@@ -48,7 +48,9 @@ midi_converter(bp, file,
                noblip=False, doglitchweld=True, dosustain=False, transpose=0,
                color="000000", tryImitateInstruments=False, speed=1.0,
                rebalance_volumes=True,
-               color_percussion="A9831C", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D")
+               color_percussion="A9831C", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D",
+               # Store repeated passages once (fewer Timers, toggles within 2 ticks of the plain chain)
+               compress=False, compress_max_error=2)
 
 # bp.add(t :=TotebotHead_Blip((0, 0, 0), "CC72C3", (0, 0.5, 100), xaxis=1, zaxis=-2))
 # bp.add(b := Button((0, 0, 2), "CC72CE"))
