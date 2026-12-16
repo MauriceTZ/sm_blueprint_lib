@@ -39,18 +39,19 @@ bp = Blueprint()
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Toccato-&-Fugue-in-D-Minor.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\The Entertainer.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Chopin_Nocturne_Op9_No2.mid"
-file = r"demo_MIDIs\C. A. Debussy - Clair De Lune (1903).mid"
+file = r"demo_MIDIs\E1M1.MID"
+# file = r"demo_MIDIs\C. A. Debussy - Clair De Lune (1903).mid"
 # file = r"demo_MIDIs\Smashmouth_-_All_Star.mid"
 # file = r"demo_MIDIs\vanessa_carltona_thousand_miles.mid"
 
 # Call midi_converter() to make the conversion
 midi_converter(bp, file,
-               noblip=False, doglitchweld=True, dosustain=False, transpose=0,
-               color="000000", tryImitateInstruments=False, speed=1.0,
+               noblip=False, doglitchweld=False, dosustain=True, transpose=0,
+               color="000000", tryImitateInstruments=True, speed=1.0,
                rebalance_volumes=True,
                color_percussion="A9831C", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D",
                # Store repeated passages once (fewer Timers, toggles within 2 ticks of the plain chain)
-               compress=False, compress_max_error=2)
+               compress=True, compress_max_error=2)
 
 # bp.add(t :=TotebotHead_Blip((0, 0, 0), "CC72C3", (0, 0.5, 100), xaxis=1, zaxis=-2))
 # bp.add(b := Button((0, 0, 2), "CC72CE"))
