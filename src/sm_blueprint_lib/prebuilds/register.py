@@ -4,6 +4,7 @@ from ..blueprint import Blueprint
 from ..parts import LogicGate
 from ..pos import *
 from ..prebuilds.counter import counter, counter_decrement
+from ..utils import connect
 
 
 def register(bp: Blueprint,
@@ -79,3 +80,60 @@ def counter_register(bp: Blueprint,
         return r, cinc[0][:, 1], cinc[1]
     else:
         return r, cdec[0][:, 1], cdec[1]
+
+
+def shift_register(bp: Blueprint,
+                   bit_length: int,
+                   OE=True,
+                   lshift=True,
+                   rshift=True,
+                   pos: Pos | Sequence = (0, 0, 0)):
+    pos = check_pos(pos)
+    r = register(bp, bit_length, OE, pos)
+
+    if lshift:
+        lshift_line = [LogicGate(pos + (x + 1, 1, 1), "000000", 0)
+                       for x in range(1, bit_length)]
+        lshift_enable = LogicGate(pos + (0, 1, 1), "FF0000", 1)
+        connect(lshift_enable, lshift_line)
+        connect(lshift_enable, r[1])
+        connect(r[0][:, int(OE)], lshift_line)
+        connect(lshift_line, r[0][1:, int(OE)])
+        bp.add(lshift_line, lshift_enable)
+
+    if rshift:
+        rshift_line = [LogicGate(pos + (x + 1, 2, 1), "000000", 0)
+                       for x in range(bit_length - 1)]
+        rshift_enable = LogicGate(pos + (0, 2, 1), "FF0000", 1)
+        connect(rshift_enable, rshift_line)
+        connect(rshift_enable, r[1])
+        connect(r[0][1:, int(OE)], rshift_line)
+        connect(rshift_line, r[0][:-1, int(OE)])
+        bp.add(rshift_line, rshift_enable)
+
+    if lshift and rshift:
+        return r, lshift_enable, lshift_line, rshift_enable, rshift_line
+    elif lshift:
+        return r, lshift_enable, lshift_line
+    elif rshift:
+        return r, rshift_enable, rshift_line
+
+    # if with_decrement:
+    #     cdec = counter_decrement(bp,
+    #                              bit_length=bit_length,
+    #                              # Shifted X by +1 to align with shifted register and fix counter's internal -1 pin
+    #                              pos=pos+(1, OE, 1),
+    #                              precreated_swxors=r[0][:, int(OE)])
+    # if with_increment:
+    #     cinc = counter(bp,
+    #                    bit_length=bit_length,
+    #                    # Shifted X by +1 to align with shifted register and fix counter's internal -1 pin
+    #                    pos=pos+(1, OE, 1+with_decrement),
+    #                    precreated_swxors=r[0][:, int(OE)])
+
+    # if with_increment and with_decrement:
+    #     return r, cinc[0][:, 1], cinc[1], cdec[0][:, 1], cdec[1]
+    # elif with_increment:
+    #     return r, cinc[0][:, 1], cinc[1]
+    # else:
+    #     return r, cdec[0][:, 1], cdec[1]

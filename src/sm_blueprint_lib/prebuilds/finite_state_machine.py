@@ -33,12 +33,12 @@ def finite_state_machine(bp: Blueprint,
                         for x in range(n_bit_states)], dtype=LogicGate)
     connect(state_bits[:, 0], state_bits[:, 0])
     connect(state_bits[:, 0], state_bits[:, 1:])
-
+    inputs_emum = list(enumerate(input_alphabet))
     input_signals = array([(LogicGate((-1-len(input_alphabet)+x, 0, 0), color_per_input.get(input_sym, "FF0000"), 1),
                             LogicGate(
                                 (-1-len(input_alphabet)+x, -1, 0), "000000", 3),
                             LogicGate((-1-len(input_alphabet)+x, -2, 0), "000000", 0))
-                           for x, input_sym in enumerate(input_alphabet)], dtype=LogicGate)
+                           for x, input_sym in inputs_emum], dtype=LogicGate)
     connect(input_signals[:, 0], input_signals[:, 1:])
     connect(input_signals[:, 1], input_signals[:, 2])
 
@@ -53,7 +53,7 @@ def finite_state_machine(bp: Blueprint,
         # print(bits, state)
         connect(state_bits[bits, 1], dec_state_bits[i])
         connect(state_bits[~bits, 2], dec_state_bits[i])
-        for j, input_sym in reversed(list(enumerate(input_alphabet))):
+        for j, input_sym in reversed(inputs_emum):
             if (next_state := state_transition_table.get((state, input_sym))) is not None:
                 g = LogicGate((-1-len(input_alphabet)+j, -3-i, 0), "000000", 0)
                 transition_gates.setdefault((state, input_sym), []).append(g)
@@ -69,4 +69,4 @@ def finite_state_machine(bp: Blueprint,
     #     print(i, (curr_state, input_sym), next_state)
 
     bp.add(state_bits, input_signals, dec_state_bits, transition_gates.values())
-    return state_bits, input_signals, dec_state_bits, transition_gates
+    return state_bits, {sym: input_signals[i] for i, sym in inputs_emum}, dec_state_bits, transition_gates

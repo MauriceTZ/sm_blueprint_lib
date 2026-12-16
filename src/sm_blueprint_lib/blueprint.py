@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Any
 
 from .bases.parts.basepart import BasePart
 from .body import Body
@@ -15,6 +15,7 @@ class Blueprint:
     """
     bodies: list[Body] = field(default_factory=lambda: [{}])
     joints: Optional[list[BaseJoint]] = None
+    multiShapes: Optional[list[Any]] = None
     version: int = VERSION.BLUEPRINT_VERSION
 
     def __post_init__(self):

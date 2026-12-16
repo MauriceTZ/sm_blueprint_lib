@@ -7,36 +7,56 @@ from numpy import array
 from src.sm_blueprint_lib import *
 from src.sm_blueprint_lib.utils import _old_connect
 
+# bp = load_blueprint("Unnamed")
+
+# black = sorted(filter(lambda p: isinstance(p, LogicGate) and p.color == "000000", bp.all_parts()), key=lambda p: (p.controller.mode, p.pos.y, p.pos.z))
+# other = list(filter(lambda p: not(isinstance(p, LogicGate) and p.color == "000000"), bp.all_parts()))
+# print(len(black))
+# print([p.controller.mode for p in black])
+# print([p.controller.mode for p in black].index(2))
+# connect(black[:1024], black[1024:])
+# bp1 = Blueprint()
+# bp1.add(black)
+# bp1.add(other)
+# save_blueprint("Unnamed", bp1)
 
 bp = Blueprint()
 
-bitwise_alu(bp=bp, bit_length=8)
+# bitwise_alu(bp=bp, bit_length=8)
 
 # rom(bp, page_size=(8, 4), data=[1, 2, 3, 4, 5])
 
-# timer_character_screen(bp, 16, 2, pos=(0, 0, 0), do_preview=False, monitor_ghosting=2)
+timer_character_screen(bp, 16, 2, pos=(0, 0, 0), do_preview=False, monitor_ghosting=2)
 
 # cla_1tick(bp, 16, (0, 0, 0))
 
-# finite_state_machine(bp=bp,
-#                      input_alphabet=["a", "b", "c"],
-#                      state_set=["state1", "state2", "state3"],
-#                      initial_state="state3",
-#                      state_transition_table={
-#                          ("state1", "a"): "state2",
-#                          ("state2", "a"): "state3",
-#                          ("state3", "a"): "state1",
+# panel = [[LogicGate((x, y, 0), "000000", 2)
+#           for y in range(32)]
+#          for x in range(32)]
+# bp.add(panel)
 
-#                          ("state2", "b"): "state1",
-#                          ("state3", "c"): "state1"
+# finite_state_machine(bp=bp,
+#                      input_alphabet=["button a", "button b", "button c", "button back"],
+#                      state_set=["menu a", "menu b", "menu c", "menu home"],
+#                      initial_state="menu home",
+#                      state_transition_table={
+#                          ("menu home", "button a"): "menu a",
+#                          ("menu home", "button b"): "menu b",
+#                          ("menu home", "button c"): "menu c",
+
+#                          ("menu a", "button back"): "menu home",
+#                          ("menu b", "button back"): "menu home",
+#                          ("menu c", "button back"): "menu home",
 #                      },
 #                      # Optional
-#                      color_per_state={"state1": "801111",
-#                                       "state2": "118011",
-#                                       "state3": "111180"},
-#                      color_per_input={"a": "808011",
-#                                       "b": "118080",
-#                                       "c": "801180"})
+#                      color_per_state={"menu a": "ff0000",
+#                                       "menu b": "00ff00",
+#                                       "menu c": "0000ff",
+#                                       "menu home": "ffffff"},
+#                      color_per_input={"button a": "800000",
+#                                       "button b": "008000",
+#                                       "button c": "000080",
+#                                       "button back": "808080"})
 
 # m = ndarray((7, 7, 3), dtype=BasePart)
 # for x in range(7):
@@ -103,8 +123,11 @@ bitwise_alu(bp=bp, bit_length=8)
 
 
 # barrel_shifter(bp,
-#                bit_length=32,
-#                num_bit_shift=6)
+#                bit_length=8*8,
+#                num_bit_shift=8,
+#                signed=False)
+
+# sprite_blitter_2d(bp)
 
 # distance_sensor(bp,
 #                 range(1, 9, 1))
@@ -136,6 +159,3 @@ bitwise_alu(bp=bp, bit_length=8)
 # bp.add(l)
 print(f"Prebuild size: {len(bp.bodies[0].childs)} parts")
 save_blueprint("sm lib output", bp)
-# path = get_paths()[0]
-# save_blueprint(bp, path)
-# print(dump_string_from_blueprint(bp))

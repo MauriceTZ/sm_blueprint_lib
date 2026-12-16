@@ -4,7 +4,7 @@ from src.sm_blueprint_lib import *
 bp = Blueprint()
 
 # Put here the path to your MIDI file, here are some examples:
-file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario Bros. Ending Fanfare.mid"
+# file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario Bros. Ending Fanfare.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario Bros. Castle BGM.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario Bros. Underwater.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario Bros. (Overworld Theme & MIDI).mid"
@@ -39,7 +39,7 @@ file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Super Mario
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Toccato-&-Fugue-in-D-Minor.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\The Entertainer.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Chopin_Nocturne_Op9_No2.mid"
-# file = r"demo_MIDIs\C. A. Debussy - Clair De Lune (1903).mid"
+file = r"demo_MIDIs\C. A. Debussy - Clair De Lune (1903).mid"
 # file = r"demo_MIDIs\Smashmouth_-_All_Star.mid"
 # file = r"demo_MIDIs\vanessa_carltona_thousand_miles.mid"
 
@@ -48,7 +48,7 @@ midi_converter(bp, file,
                noblip=False, doglitchweld=True, dosustain=False, transpose=0,
                color="000000", tryImitateInstruments=False, speed=1.0,
                rebalance_volumes=True,
-               color_percussion="8b008b", color_bass="b222b2", color_synth="ff00ff", color_blip="2f4f2f")
+               color_percussion="A9831C", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D")
 
 # bp.add(t :=TotebotHead_Blip((0, 0, 0), "CC72C3", (0, 0.5, 100), xaxis=1, zaxis=-2))
 # bp.add(b := Button((0, 0, 2), "CC72CE"))
