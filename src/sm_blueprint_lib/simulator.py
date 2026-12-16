@@ -5,8 +5,9 @@ without opening Scrap Mechanic.
 
 Timing model (the same one the prebuilds assume):
 - A Logic Gate outputs, at tick t + 1, the result of its inputs at tick t.
-- A Timer set to (s, k) outputs, at tick t + s*40 + k + 1, the OR of its inputs at tick t.
-  It is a delay line: several pulses can travel through it at once.
+- A Timer set to (s, k) outputs, at tick t + s*40 + k + 1, its input at tick t. It is a
+  delay line: several pulses can travel through it at once. The game only lets a Timer have
+  one input, so a blueprint whose Timer has more is rejected with a ValueError.
 - A gate with no inputs is off.
 - Any other part with outputs (Button, Switch, ...) is an external input: it stays off
   unless it is driven with set_input() / press().
@@ -82,6 +83,11 @@ class LogicSimulator:
                 for target in targets:
                     self.children[pid].append(target)
                     self.parents[target].append(pid)
+
+        crowded = [pid for pid, kind in self.kind.items() if kind == _TIMER and len(self.parents[pid]) > 1]
+        if crowded:
+            raise ValueError(f"{len(crowded)} Timer(s) have more than one input (ids {crowded[:5]}); "
+                             "Scrap Mechanic only allows one. Merge the signals with an OR gate first.")
 
         self.tick = 0
         self._pending: dict[int, dict[int, bool]] = {}

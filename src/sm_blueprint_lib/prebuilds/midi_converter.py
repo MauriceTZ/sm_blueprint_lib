@@ -592,19 +592,30 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
         chains.append((taps, fired_at))
 
     # Patterns: [entry ORs (red)] then the chain, whose first timer (the head) fires 1 tick
-    # after a caller's pulse reaches it. Neighbouring patterns alternate two greys.
+    # after its input turns on. A Timer accepts a single input, so callers go through an OR
+    # (or, beyond ENTRY_CAPACITY callers, through several ORs merged by one more OR).
+    # Neighbouring patterns alternate two greys.
     layout.start_row()
+    capacity = plan.entry_capacity
     entry_of = {}
     for index, (rule, pattern) in enumerate(plan.patterns.items()):
         taps = {t + pattern.warmup: tap for t, tap in pattern.taps.items()}
-        n_entries = -(-pattern.callers // plan.entry_capacity) if pattern.buffered else 0
-        layout.start_chain(n_entries + chain_size(taps, -1))
-        gates = [LogicGate(layout.next_gate_pos(), "FF0000", 1, xaxis=-2, zaxis=-1) for _ in range(n_entries)]
+        n_gates = pattern.entry_gates(capacity)
+        layout.start_chain(n_gates + chain_size(taps, -1))
+        gates = [LogicGate(layout.next_gate_pos(), "FF0000", 1, xaxis=-2, zaxis=-1) for _ in range(n_gates)]
         head, fired_at = build_chain(taps, -1, ("333333", "666666")[index % 2])
-        for gate in gates:
-            gate.connect(head)
+        if pattern.entry_depth == 0:
+            inputs = [head]  # a single caller can drive the head directly
+        elif pattern.entry_depth == 1:
+            gates[0].connect(head)
+            inputs = gates
+        else:
+            *inputs, merge = gates
+            for gate in inputs:
+                gate.connect(merge)
+            merge.connect(head)
         entries += gates
-        entry_of[rule] = (head, gates, [0])
+        entry_of[rule] = (inputs, [0])
         chains.append((taps, fired_at))
 
     # Wire every tap to its latches and to the patterns it starts
@@ -614,14 +625,9 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
             for chan, note in tap.notes:
                 connect_to_latch(timer, chan, note)
             for rule in tap.calls:
-                head, gates, used = entry_of[rule]
-                if gates:
-                    # Too many callers for one part: they go through OR gates (+1 tick, already
-                    # included in the pattern's lead)
-                    timer.connect(gates[used[0] // plan.entry_capacity])
-                    used[0] += 1
-                else:
-                    timer.connect(head)
+                inputs, used = entry_of[rule]
+                timer.connect(inputs[used[0] // capacity])
+                used[0] += 1
     return timers, entries
 
 

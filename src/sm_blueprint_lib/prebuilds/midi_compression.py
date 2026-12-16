@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 
 # A Timer delays at most 59 s + 40 ticks, plus 1 tick of its own
 MAX_TIMER_GAP = 59 * 40 + 40 + 1
-# Callers a pattern head accepts directly (the game allows 255 inputs per part)
+# A Timer accepts a single input, so the callers of a pattern reach its head through OR
+# gates. One OR takes up to ENTRY_CAPACITY callers (the game allows 255 inputs per gate).
 ENTRY_CAPACITY = 250
 
 
@@ -50,13 +51,20 @@ class Pattern:
     warmup: int                         # ticks between the head firing and the pattern's zero
     error: tuple[float, float]          # min/max of (whole-tick offset - exact offset) of its toggles
     callers: int = 0
-    buffered: bool = False              # callers go through OR entries (more than ENTRY_CAPACITY)
+    # OR levels between the callers and the head: 0 with a single caller, 1 with up to
+    # ENTRY_CAPACITY callers, 2 with more (several ORs merged by one more OR)
+    entry_depth: int = 1
 
     @property
     def lead(self) -> int:
         """How many ticks before its zero a caller's tap must fire to start this pattern."""
-        # caller tap -> (entry OR) -> head timer (setting 0) -> head fires `warmup` ticks before zero
-        return self.warmup + 1 + self.buffered
+        # caller tap -> entry OR(s) -> head timer (setting 0) -> head fires `warmup` ticks before zero
+        return self.warmup + 1 + self.entry_depth
+
+    def entry_gates(self, capacity: int) -> int:
+        if self.entry_depth == 2:
+            return math.ceil(self.callers / capacity) + 1
+        return self.entry_depth
 
 
 @dataclass
@@ -69,7 +77,7 @@ class CompressionPlan:
     timer_count: int
     entry_count: int
     max_deviation: int            # worst difference, in ticks, against the uncompressed schedule
-    entry_capacity: int           # callers per pattern head / entry OR
+    entry_capacity: int           # callers per entry OR
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +225,16 @@ def _chain_timers(tap_times: list[int], input_time: int) -> int:
     return total
 
 
+def _entry_depth(callers: int, capacity: int) -> int:
+    if callers <= 1:
+        return 0
+    if callers <= capacity:
+        return 1
+    if callers <= capacity * capacity:
+        return 2
+    raise CompressionError("pattern has too many callers")
+
+
 def _grammar(schedule, channels, cache):
     """Frames of some channels and their Re-Pair grammar (cached: it is the slow part)."""
     key = tuple(channels)
@@ -291,7 +309,7 @@ def _plan_streams(schedule, streams, max_depth, entry_capacity, cache):
                 length += sub.length
         warmup = max(0, -min(taps))
         pattern = Pattern(dict(taps), evs, rel, length, warmup, (low, high), callers[rule],
-                          callers[rule] > entry_capacity)
+                          _entry_depth(callers[rule], entry_capacity))
         patterns[rule] = pattern
         return pattern
 
@@ -342,7 +360,7 @@ def _plan_streams(schedule, streams, max_depth, entry_capacity, cache):
     shift = max(0, -min(t for taps in mains for t in taps))
     timer_count = sum(_chain_timers(sorted(taps), -1 - shift) for taps in mains)
     timer_count += sum(_chain_timers(sorted(t + p.warmup for t in p.taps), -1) for p in patterns.values())
-    entry_count = sum(math.ceil(p.callers / entry_capacity) for p in patterns.values() if p.buffered)
+    entry_count = sum(p.entry_gates(entry_capacity) for p in patterns.values())
 
     # Compare with the uncompressed schedule. Toggles of the same note are interchangeable,
     # so pair them in time order.

@@ -55,7 +55,8 @@ def check_circuit(player: MidiPlayer, bp: Blueprint, name: str, max_allowed_erro
     error = max_error(player)
     timers = sum(isinstance(p, Timer) for p in bp.bodies[0].childs)
     if played == expected and error <= max_allowed_error:
-        extra = f", {len(player.plan.patterns)} patterns, max error {error} ticks" if player.plan else ""
+        extra = (f", {player.plan.entry_count} entry ORs, {len(player.plan.patterns)} patterns,"
+                 f" max error {error} ticks") if player.plan else ""
         print(f"  OK   {name}: {len(expected)} toggles, {timers} timers{extra}")
         return True
     missing = sorted(set(expected) - set(played))
@@ -218,19 +219,19 @@ def run_compression_cases(tmp: str) -> bool:
         if not spread:
             ok &= check_layout(bp, "loop song compress=True layout")
 
-    # Force patterns with more callers than a head accepts, so they need entry OR gates
+    # Force patterns with more callers than one OR accepts, so their entry needs two OR levels
     saved = midi_compression.ENTRY_CAPACITY
-    midi_compression.ENTRY_CAPACITY = 2
+    midi_compression.ENTRY_CAPACITY = 8
     try:
         player, bp = convert(path, compress=True)
     finally:
         midi_compression.ENTRY_CAPACITY = saved
-    if not player.plan or not player.plan.entry_count:
-        print("  FAIL entry gates: the plan did not use any")
+    if not player.plan or not any(p.entry_depth == 2 for p in player.plan.patterns.values()):
+        print("  FAIL two-level entry: the plan has no pattern with that many callers")
         return False
-    ok &= check_circuit(player, bp, f"loop song with entry gates ({player.plan.entry_count} gates)",
+    ok &= check_circuit(player, bp, f"loop song with two-level entries ({player.plan.entry_count} entry gates)",
                         max_allowed_error=2)
-    ok &= check_layout(bp, "loop song with entry gates layout")
+    ok &= check_layout(bp, "loop song with two-level entries layout")
     return ok
 
 
