@@ -559,11 +559,17 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
     """Turn a CompressionPlan into Timer chains. Returns (timers, entry gates)."""
     timers, entries = [], []
 
-    def build_chain(taps: dict, input_time: int, color: str):
+    def build_chain(taps: dict, input_time: int, color: str, head=None):
         """Timers so that a pulse entering at input_time fires each tap at its time.
-        Returns (first timer, {tap time: timer})."""
+        If `head` (a gate) is given, it is the first tap, 1 tick after input_time.
+        Returns (first part, {tap time: part})."""
         first, last, fired_at, previous = None, None, {}, input_time
-        for t in sorted(taps):
+        times = sorted(taps)
+        if head is not None:
+            assert times[0] == input_time + 1
+            first = last = fired_at[times[0]] = head
+            previous = times.pop(0)
+        for t in times:
             for setting in _delay_settings(t - previous):
                 timer = Timer(layout.next_pos(), color, setting)
                 if last is None:
@@ -577,6 +583,7 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
         return first, fired_at
 
     def chain_size(taps: dict, input_time: int) -> int:
+        """Timers build_chain() creates without a head gate."""
         size, previous = 0, input_time
         for t in sorted(taps):
             size += len(_delay_settings(t - previous))
@@ -591,9 +598,10 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
         start_gate.connect(first)
         chains.append((taps, fired_at))
 
-    # Patterns: [entry ORs (red)] then the chain, whose first timer (the head) fires 1 tick
-    # after its input turns on. A Timer accepts a single input, so callers go through an OR
-    # (or, beyond ENTRY_CAPACITY callers, through several ORs merged by one more OR).
+    # Patterns: [entry ORs (red)] then the chain. A Timer accepts a single input, so callers
+    # go through an OR (or, beyond ENTRY_CAPACITY callers, several ORs merged by one more).
+    # That last OR is the head: it fires the first tap itself, 1 tick after a caller, and then
+    # feeds the Timers. With a single caller the head is a Timer set to 0.
     # Neighbouring patterns alternate two greys.
     layout.start_row()
     capacity = plan.entry_capacity
@@ -601,19 +609,20 @@ def _build_pattern_chains(plan: CompressionPlan, start_gate: LogicGate, connect_
     for index, (rule, pattern) in enumerate(plan.patterns.items()):
         taps = {t + pattern.warmup: tap for t, tap in pattern.taps.items()}
         n_gates = pattern.entry_gates(capacity)
-        layout.start_chain(n_gates + chain_size(taps, -1))
+        layout.start_chain(n_gates + chain_size(taps, -1) - (n_gates > 0))
         gates = [LogicGate(layout.next_gate_pos(), "FF0000", 1, xaxis=-2, zaxis=-1) for _ in range(n_gates)]
-        head, fired_at = build_chain(taps, -1, ("333333", "666666")[index % 2])
+        color = ("333333", "666666")[index % 2]
         if pattern.entry_depth == 0:
-            inputs = [head]  # a single caller can drive the head directly
+            head, fired_at = build_chain(taps, -1, color)
+            inputs = [head]  # a single caller drives the head Timer directly
         elif pattern.entry_depth == 1:
-            gates[0].connect(head)
+            head, fired_at = build_chain(taps, -1, color, head=gates[0])
             inputs = gates
         else:
             *inputs, merge = gates
             for gate in inputs:
                 gate.connect(merge)
-            merge.connect(head)
+            head, fired_at = build_chain(taps, -1, color, head=merge)
         entries += gates
         entry_of[rule] = (inputs, [0])
         chains.append((taps, fired_at))

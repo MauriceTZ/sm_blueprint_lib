@@ -25,8 +25,10 @@ from dataclasses import dataclass, field
 
 # A Timer delays at most 59 s + 40 ticks, plus 1 tick of its own
 MAX_TIMER_GAP = 59 * 40 + 40 + 1
-# A Timer accepts a single input, so the callers of a pattern reach its head through OR
-# gates. One OR takes up to ENTRY_CAPACITY callers (the game allows 255 inputs per gate).
+# A Timer accepts a single input, so the callers of a pattern reach it through OR gates.
+# The last of those ORs is the pattern's head: it fires the pattern's first tap itself (a gate
+# delays 1 tick, the same as a Timer set to 0), then feeds the rest of the chain. One OR takes
+# up to ENTRY_CAPACITY callers (the game allows 255 inputs per gate).
 ENTRY_CAPACITY = 250
 
 
@@ -51,15 +53,16 @@ class Pattern:
     warmup: int                         # ticks between the head firing and the pattern's zero
     error: tuple[float, float]          # min/max of (whole-tick offset - exact offset) of its toggles
     callers: int = 0
-    # OR levels between the callers and the head: 0 with a single caller, 1 with up to
-    # ENTRY_CAPACITY callers, 2 with more (several ORs merged by one more OR)
+    # OR levels between the callers and the rest of the chain: 0 with a single caller (the
+    # head is a Timer set to 0), 1 with up to ENTRY_CAPACITY callers (the head is that OR),
+    # 2 with more (several ORs merged by the head OR)
     entry_depth: int = 1
 
     @property
     def lead(self) -> int:
         """How many ticks before its zero a caller's tap must fire to start this pattern."""
-        # caller tap -> entry OR(s) -> head timer (setting 0) -> head fires `warmup` ticks before zero
-        return self.warmup + 1 + self.entry_depth
+        # caller tap -> [first-level ORs] -> head (OR, or Timer set to 0) fires `warmup` ticks before zero
+        return self.warmup + max(1, self.entry_depth)
 
     def entry_gates(self, capacity: int) -> int:
         if self.entry_depth == 2:
@@ -359,7 +362,9 @@ def _plan_streams(schedule, streams, max_depth, entry_capacity, cache):
 
     shift = max(0, -min(t for taps in mains for t in taps))
     timer_count = sum(_chain_timers(sorted(taps), -1 - shift) for taps in mains)
-    timer_count += sum(_chain_timers(sorted(t + p.warmup for t in p.taps), -1) for p in patterns.values())
+    # When the head is an entry OR, the chain needs one Timer less
+    timer_count += sum(_chain_timers(sorted(t + p.warmup for t in p.taps), -1) - (p.entry_depth > 0)
+                       for p in patterns.values())
     entry_count = sum(p.entry_gates(entry_capacity) for p in patterns.values())
 
     # Compare with the uncompressed schedule. Toggles of the same note are interchangeable,
