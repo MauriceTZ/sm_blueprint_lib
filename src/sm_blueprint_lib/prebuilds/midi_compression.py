@@ -450,9 +450,10 @@ def _plan_streams(schedule, streams, settings, entry_capacity, cache):
                     played_events.append((start + t, c, n))
                 taps[start - pattern.lead].calls.append(sym)
                 position += pattern.length
-        mains.append(dict(taps))
+        if taps:  # a stream without toggles needs no chain
+            mains.append(dict(taps))
 
-    shift = max(0, -min(t for taps in mains for t in taps))
+    shift = max(0, -min((t for taps in mains for t in taps), default=0))
     timer_count = sum(_chain_timers(sorted(taps), -1 - shift) for taps in mains)
     # When the head is an entry OR, the chain needs one Timer less
     timer_count += sum(_chain_timers(sorted(t + p.warmup for t in p.taps), -1) - (p.entry_depth > 0)
@@ -493,7 +494,8 @@ def plan_compression(schedule, *, max_deviation: int = 2,
         return None
     if entry_capacity is None:
         entry_capacity = ENTRY_CAPACITY
-    channels = schedule.channels
+    # Channels can exist without any toggle (e.g. only a stray note_off): leave them out
+    channels = sorted({c for _, c, _ in schedule.events})
     cache = {}
     # How deeply patterns may call each other, and how repeats are matched: exact times; a
     # tolerance (in game ticks) for hand-played files; or a grid of 16th notes, 32nd notes or

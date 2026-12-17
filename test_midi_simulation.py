@@ -235,6 +235,15 @@ def run_compression_cases(tmp: str) -> bool:
     ok &= check_circuit(player, bp, f"hand-played loop song compress=True (plain chain: {len(plain.timers)} timers)",
                         max_allowed_error=2)
 
+    # A channel whose only message is a stray note_off has notes but no toggles
+    stray = os.path.join(tmp, "stray.mid")
+    messages = [(i * BEAT, Message("note_on" if i % 2 == 0 else "note_off", note=60, velocity=100))
+                for i in range(64)]
+    messages.append((0, Message("note_off", channel=15, note=64)))
+    make_midi(stray, messages)
+    player, bp = convert(stray, compress=True)
+    ok &= check_circuit(player, bp, "channel without toggles compress=True", max_allowed_error=2)
+
     # Force patterns with more callers than one OR accepts, so their entry needs two OR levels
     saved = midi_compression.ENTRY_CAPACITY
     try:
