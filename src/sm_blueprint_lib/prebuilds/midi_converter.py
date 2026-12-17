@@ -94,6 +94,10 @@ def midi_converter(bp: Blueprint, midi_file: str, *,
     compress=True stores every repeated passage once as its own Timer chain (see
     midi_compression.py), which saves Timers. Each toggle then plays at most
     compress_max_error ticks away from where the uncompressed circuit plays it.
+
+    doglitchweld=True stacks all parts in one spot. With doglitchweld=False the Totebot heads
+    form a compact block next to the start button (x = pitch class, z = octave, y = channel),
+    with a display wall of one latch per note above it (see _SpreadLayout).
     """
     schedule = schedule_midi(midi_file, dosustain=dosustain, speed=speed)
     return build_midi_player(bp, schedule,
@@ -508,7 +512,11 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
             print(f"compress: {len(plan.patterns)} patterns in {len(plan.mains)} stream(s), "
                   f"{plan.timer_count} timers + {plan.entry_count} entry gates, max error {plan.max_deviation} ticks")
 
-    layout = _TimerLayout(2 * length_creation, spread)
+    if spread:
+        arrangement = _SpreadLayout(notes_per_channel)
+        layout = _TimerLayout(arrangement.width, spread, arrangement.timer_origin, arrangement.timer_row_step)
+    else:
+        layout = _TimerLayout(2 * length_creation, spread)
     entries = []
     if plan is None:
         # One Timer per tick that has events; each one toggles the latches of its notes
@@ -529,6 +537,8 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
     for chan in channels:
         for i in range(len(notes_per_channel[chan])):
             _old_connect(xors[chan][i][1:], xors[chan][i][0])
+    if spread:
+        arrangement.place(totebots, xors, b, tick_gen)
     bp.add(totebots.values(), xors.values(), timers, entries, b, tick_gen)
 
     latches = {(chan, note): xors[chan][notes_to_index[chan][note]][0]
@@ -551,16 +561,79 @@ def _delay_settings(gap: int) -> list[tuple[int, int]]:
     return settings
 
 
-class _TimerLayout:
-    """Places Timers (and entry gates) in rows of `width` slots on the timer plane (pos y = 2).
+class _SpreadLayout:
+    """Where the parts go with doglitchweld=False.
 
-    A Timer at pos (x, 2, z) fills cells (x, 1, z) and (x, 1, z + 1), so rows are 2 apart in z.
-    With glitch welding (spread = False) everything goes to the origin, as before.
+    In Scrap Mechanic z is up. Totebot heads and buttons face -y, so the player stands in
+    front, at negative y. All cells have coordinates >= 0.
+
+    - Start button and pulse gates: front row (y = 0) on the ground, in the middle.
+    - Totebot heads: a compact block right behind it. x = pitch class (C to B from left to
+      right, 2 cells each), z = octave (higher notes higher up), y = channel (first channel in
+      front). The game can silence Totebots far from the player, so every head stays within a
+      few metres of the button.
+    - Display wall: standing on the front of the block, facing the player. One XOR latch per
+      note (x = pitch, z = channel, first channel on top), lit while its note sounds; its OR
+      inputs go behind it.
+    - Timer chains: a low carpet on the ground behind the block. They make no sound, so their
+      distance doesn't matter.
+
+    Footprints (the preview's placement maths): a Totebot head at pos P fills x P.x..P.x+1,
+    y P.y-2..P.y-1, z P.z..P.z+1; a LogicGate (xaxis=-2, zaxis=-1) fills the cell
+    P + (-1, -1, 0); a Button fills P + (0, -1, 0); a Timer fills P + (0, -1, 0..1).
     """
 
-    def __init__(self, width: int, spread: bool):
+    def __init__(self, notes_per_channel: dict[int, list[int]]):
+        self.notes_per_channel = notes_per_channel
+        self.channels = sorted(notes_per_channel)
+        notes = [note for chan_notes in notes_per_channel.values() for note in chan_notes]
+        self.min_note = min(notes)
+        self.min_octave = self.min_note // 12
+        octaves = max(notes) // 12 - self.min_octave + 1
+        span = max(notes) - self.min_note + 1
+        self.width = max(span, 24)
+        self.center = self.width // 2
+        self.block_x = self.center - 12                # Totebot block: 12 pitch classes x 2 cells
+        self.wall_x = self.center - span // 2          # display wall: one cell per note
+        self.wall_y = 2                                # same plane as the block's front
+        self.wall_z = 2 * octaves                      # first row just above the block
+        # Timer carpet: cells z 0..1 behind the block, one row per y
+        self.timer_origin = (0, 2 + 2 * len(self.channels) + 1, 0)
+        self.timer_row_step = (0, 1, 0)
+
+    def place(self, totebots: dict, xors: dict, button: Button, tick_gen: list[LogicGate]):
+        rows = len(self.channels)
+        for k, chan in enumerate(self.channels):
+            wall_row = self.wall_z + rows - 1 - k
+            for i, note in enumerate(self.notes_per_channel[chan]):
+                heads = totebots[chan][i]
+                for head in heads if isinstance(heads, tuple) else (heads,):
+                    # Layered instruments keep their heads stacked in the same spot
+                    head.pos = Pos(self.block_x + 2 * (note % 12),
+                                   2 + 2 * k + 2,
+                                   2 * (note // 12 - self.min_octave))
+                # The latch faces the player; its OR inputs go behind it, one cell each
+                for j, gate in enumerate(xors[chan][i]):
+                    gate.pos = Pos(self.wall_x + note - self.min_note + 1, self.wall_y + j + 1, wall_row)
+        button.pos = Pos(self.center - 1, 1, 0)
+        tick_gen[0].pos = Pos(self.center + 1, 1, 0)
+        tick_gen[1].pos = Pos(self.center + 2, 1, 0)
+
+
+class _TimerLayout:
+    """Places Timers (and entry gates) in rows of `width` slots.
+
+    A Timer at pos (x, y, z) fills cells (x, y - 1, z) and (x, y - 1, z + 1). `origin` is the
+    pos of the first slot and `row_step` moves from one row to the next. With glitch welding
+    (spread = False) every Timer goes to the origin.
+    """
+
+    def __init__(self, width: int, spread: bool, origin: tuple[int, int, int] = (0, 2, 0),
+                 row_step: tuple[int, int, int] = (0, 0, 2)):
         self.width = max(width, 1)
         self.spread = spread
+        self.origin = origin
+        self.row_step = row_step
         self.slot = 0
 
     def start_chain(self, size: int):
@@ -579,7 +652,9 @@ class _TimerLayout:
     def next_pos(self):
         x, row = self.slot % self.width, self.slot // self.width
         self.slot += 1
-        return (x * self.spread, 2, 2 * row * self.spread)
+        (ox, oy, oz), (dx, dy, dz) = self.origin, self.row_step
+        row *= self.spread
+        return (ox + x * self.spread + dx * row, oy + dy * row, oz + dz * row)
 
     def next_gate_pos(self):
         # A LogicGate with xaxis=-2, zaxis=-1 fills the cell at pos + (-1, -1, 0)
