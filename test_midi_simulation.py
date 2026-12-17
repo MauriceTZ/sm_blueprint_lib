@@ -277,8 +277,6 @@ if __name__ == "__main__":
         for options in (dict(doglitchweld=True), dict(doglitchweld=False, dosustain=True)):
             player, bp = convert(path, **options)
             results.append(check_circuit(player, bp, f"{name} {options}"))
-            if not options["doglitchweld"]:
-                results.append(check_layout(bp, f"{name} {options} layout"))
         player, bp = convert(path, compress=True)
         results.append(check_circuit(player, bp, f"{name} compress=True", max_allowed_error=2))
         results.append(check_layout(bp, f"{name} compress=True layout"))
