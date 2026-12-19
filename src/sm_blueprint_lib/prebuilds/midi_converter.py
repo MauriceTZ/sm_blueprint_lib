@@ -1,4 +1,5 @@
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from pprint import pp
 
@@ -70,8 +71,9 @@ class MidiPlayer:
     # compress=True, where a toggle can be a tick or two away from it.
     events: list[tuple[int, int, int]] | None = None
     # Ticks from the button press until an event at tick 0 toggles its latch:
-    # button -> AND pulse (1) -> first Timer (1) -> OR buffer (1) -> XOR latch (1),
-    # plus the warm-up of the patterns that start the song when compress=True
+    # button -> AND pulse (1) -> first Timer (1) -> [OR buffer (1)] -> XOR latch (1),
+    # plus the warm-up of the patterns that start the song when compress=True.
+    # The OR buffer is left out when every note has at most 254 taps.
     start_delay: int = 4
     plan: CompressionPlan | None = None  # pattern layout used with compress=True
 
@@ -293,6 +295,18 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
         toggle(tick, chan, msg.note + state["pitch_offset"])
 
     events.sort()
+
+    # Only notes that actually toggle need a Totebot (pitch bend adds neighbours that may
+    # never be reached, and a channel can have notes without any toggle)
+    used = {(chan, note) for _, chan, note, *_ in events}
+    if used:
+        pruned = {chan: [note for note in notes if (chan, note) in used] for chan, notes in notes_per_channel.items()}
+        pruned = {chan: notes for chan, notes in pruned.items() if notes}
+        skipped = sum(map(len, notes_per_channel.values())) - sum(map(len, pruned.values()))
+        if skipped:
+            print(f"{skipped} notes never sound and get no Totebot")
+        notes_per_channel = pruned
+
     return MidiSchedule(notes_per_channel, program_per_channel,
                         [event[:3] for event in events], length,
                         [event[3] for event in events], [event[4] for event in events], beat_map)
@@ -482,8 +496,33 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
 
     spread = not doglitchweld
 
+    plan = plan_compression(schedule, max_deviation=compress_max_error) if compress else None
+    if compress:
+        if plan is None:
+            print("compress: no pattern layout saves Timers, using the plain chain")
+        else:
+            print(f"compress: {len(plan.patterns)} patterns in {len(plan.mains)} stream(s), "
+                  f"{plan.timer_count} timers + {plan.entry_count} entry gates, max error {plan.max_deviation} ticks")
+
+    # An XOR latch takes 255 inputs: itself plus up to 254 taps. If every note fits, the taps
+    # drive the latches directly, saving the OR buffer (one part and one tick) of every note.
+    # Otherwise every note keeps its OR buffers, so all notes keep the same delay.
+    if plan is None:
+        taps_per_note = Counter((chan, note) for _, chan, note in schedule.events)
+    else:
+        taps_per_note = Counter(key for chain in [*plan.mains, *(p.taps for p in plan.patterns.values())]
+                                for tap in chain.values() for key in tap.notes)
+    direct = max(taps_per_note.values(), default=0) <= 254
+    if direct:
+        for chan in channels:
+            for latch_parts in xors[chan]:
+                del latch_parts[1:]
+
     def connect_to_latch(timer: Timer, chan: int, note: int):
         buffer = xors[chan][notes_to_index[chan][note]]
+        if direct:
+            _old_connect(timer, buffer[0])
+            return
         while True:
             try:
                 _old_connect(timer, buffer[-1])
@@ -500,14 +539,6 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
     _old_connect(b, tick_gen)
     tick_gen[1].connect(tick_gen[0])
 
-    plan = plan_compression(schedule, max_deviation=compress_max_error) if compress else None
-    if compress:
-        if plan is None:
-            print("compress: no pattern layout saves Timers, using the plain chain")
-        else:
-            print(f"compress: {len(plan.patterns)} patterns in {len(plan.mains)} stream(s), "
-                  f"{plan.timer_count} timers + {plan.entry_count} entry gates, max error {plan.max_deviation} ticks")
-
     layout = _TimerLayout(2 * length_creation, spread)
     entries = []
     if plan is None:
@@ -521,10 +552,10 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
             connect_to_latch(timers[-1], chan, note)
         _old_connect(tick_gen[0], timers[0])
         _old_connect(timers, timers[1:])
-        events, start_delay = schedule.events, 4
+        events, start_delay = schedule.events, 4 - direct
     else:
         timers, entries = _build_pattern_chains(plan, tick_gen[0], connect_to_latch, layout)
-        events, start_delay = plan.events, 4 + plan.shift
+        events, start_delay = plan.events, 4 - direct + plan.shift
 
     for chan in channels:
         for i in range(len(notes_per_channel[chan])):
