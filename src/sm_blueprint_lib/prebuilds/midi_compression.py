@@ -25,8 +25,11 @@ toggle can still differ from the uncompressed schedule by a tick or two (max_dev
 This module only plans; midi_converter.build_midi_player() turns the plan into parts.
 """
 import math
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+
+import numpy as np
 
 # A Timer delays at most 59 s + 40 ticks, plus 1 tick of its own
 MAX_TIMER_GAP = 59 * 40 + 40 + 1
@@ -93,35 +96,34 @@ class CompressionPlan:
 # ---------------------------------------------------------------------------
 
 def _repair(seq: list[int], first_rule_id: int) -> tuple[list[int], dict[int, list[int]]]:
-    """Re-Pair: repeatedly replace the most frequent pair of neighbours with a new rule."""
+    """Re-Pair: repeatedly replace the most frequent pair of neighbours with a new rule.
+
+    Each round counts every pair at once with numpy. Overlapping copies of the same pair
+    (as in "a a a") can't all be replaced, so inside a run of equal pairs only every other
+    one counts. Ties go to the pair that appears first.
+    """
     rules: dict[int, list[int]] = {}
     next_id = first_rule_id
-    while True:
-        counts = Counter()
-        last_seen = {}
-        for i, pair in enumerate(zip(seq, seq[1:])):
-            # Overlapping occurrences (as in "a a a") can't all be replaced
-            if last_seen.get(pair, -2) == i - 1:
-                continue
-            last_seen[pair] = i
-            counts[pair] += 1
-        if not counts:
+    s = np.asarray(seq, dtype=np.int64)
+    while len(s) >= 2:
+        codes = (s[:-1] << 32) | s[1:]
+        index = np.arange(len(codes))
+        run_start = np.maximum.accumulate(np.where(np.r_[True, codes[1:] != codes[:-1]], index, 0))
+        counted = (index - run_start) % 2 == 0
+        counted_codes = codes[counted]
+        unique, first, counts = np.unique(counted_codes, return_index=True, return_counts=True)
+        best = counts.max()
+        if best < 2:
             break
-        pair, count = counts.most_common(1)[0]
-        if count < 2:
-            break
-        out, i = [], 0
-        while i < len(seq):
-            if i + 1 < len(seq) and (seq[i], seq[i + 1]) == pair:
-                out.append(next_id)
-                i += 2
-            else:
-                out.append(seq[i])
-                i += 1
-        rules[next_id] = list(pair)
-        seq = out
+        ties = np.flatnonzero(counts == best)
+        code = unique[ties[np.argmin(first[ties])]]
+        # Counted occurrences never overlap, so all of them are replaced
+        at = np.flatnonzero(counted & (codes == code))
+        s[at] = next_id
+        s = np.delete(s, at + 1)
+        rules[next_id] = [int(code >> 32), int(code & 0xFFFFFFFF)]
         next_id += 1
-    return seq, rules
+    return s.tolist(), rules
 
 
 def _children_first(roots, rules) -> list[int]:
@@ -215,12 +217,25 @@ def _cluster_gaps(gaps: list[float], bandwidth: float) -> list[float]:
     fraction of a tick still lands in the same cluster every time."""
     weight = Counter(gaps)
     values = sorted(weight)
+    weighted = [u * weight[u] for u in values]
+    weights = [weight[u] for u in values]
     mode_of = {}
     for v in values:
         m = v
         for _ in range(100):
-            near = [(u, weight[u]) for u in values if abs(u - m) <= bandwidth]
-            new = sum(u * w for u, w in near) / sum(w for _, w in near)
+            # Values within `bandwidth` of m: found by bisection, then the edges are checked
+            # with the same test as a full scan would use
+            lo = bisect_left(values, m - bandwidth)
+            while lo > 0 and abs(values[lo - 1] - m) <= bandwidth:
+                lo -= 1
+            while lo < len(values) and abs(values[lo] - m) > bandwidth:
+                lo += 1
+            hi = bisect_right(values, m + bandwidth)
+            while hi < len(values) and abs(values[hi] - m) <= bandwidth:
+                hi += 1
+            while hi > lo and abs(values[hi - 1] - m) > bandwidth:
+                hi -= 1
+            new = sum(weighted[lo:hi]) / sum(weights[lo:hi])
             if abs(new - m) < 1e-9:
                 break
             m = new
@@ -433,14 +448,26 @@ def _plan_streams(schedule, streams, settings, entry_capacity, cache):
                 # The plain schedule rounds times down, so aim half a tick early
                 start = math.floor(played[position] - 0.5 - (pattern.error[0] + pattern.error[1]) / 2 + 0.5)
                 # Of the nearby starts that don't collide, take the one closest to the plain
-                # schedule
+                # schedule. A toggle placed at s + t is |s + t - a| ticks away from its plain
+                # tick a: with a single candidate a, only the smallest and largest t - a matter.
+                single_low = single_high = None
+                several = []
+                for t, c, n, f in pattern.events:
+                    plain = actual[position + f][(c, n)]
+                    if len(plain) == 1:
+                        d = t - plain[0]
+                        single_low = d if single_low is None else min(single_low, d)
+                        single_high = d if single_high is None else max(single_high, d)
+                    else:
+                        several.append([t - a for a in plain])
                 best = None
                 for extra in (0, 1, -1, 2, -2):
                     s = start + extra
                     if any(s + t in occupied[(c, n)] for t, c, n, _ in pattern.events):
                         continue
-                    error = max(min(abs(s + t - a) for a in actual[position + f][(c, n)])
-                                for t, c, n, f in pattern.events)
+                    error = max(abs(s + single_low), abs(s + single_high)) if single_low is not None else 0
+                    for ds in several:
+                        error = max(error, min(abs(s + d) for d in ds))
                     if best is None or error < best[0]:
                         best = (error, s)
                 if best is None:
@@ -463,11 +490,14 @@ def _plan_streams(schedule, streams, settings, entry_capacity, cache):
 
     # Compare with the uncompressed schedule. Toggles of the same note are interchangeable,
     # so pair them in time order.
-    expected, actual = defaultdict(list), defaultdict(list)
-    planned_channels = {c for stream in streams for c in stream}
-    for t, c, n in schedule.events:
-        if c in planned_channels:
-            expected[(c, n)].append(t)
+    if "expected" not in cache:  # plain ticks of every note, grouped by channel (same for every plan)
+        by_channel = defaultdict(lambda: defaultdict(list))
+        for t, c, n in schedule.events:
+            by_channel[c][(c, n)].append(t)
+        cache["expected"] = by_channel
+    expected, actual = {}, defaultdict(list)
+    for c in {c for stream in streams for c in stream}:
+        expected.update(cache["expected"].get(c, {}))
     for t, c, n in played_events:
         actual[(c, n)].append(t)
     max_deviation = 0
