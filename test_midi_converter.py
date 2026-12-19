@@ -34,12 +34,12 @@ bp = Blueprint()
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\arabesque_1_(c)oguri.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Hungarian Dance No.5.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Hungarian-Rhapsody-Nr-2.mid"
-# file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Waltz-Of-The-Flowers-Opus-71a.mid"
+file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Waltz-Of-The-Flowers-Opus-71a.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\andante_polacca_22_(c)finley.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Toccato-&-Fugue-in-D-Minor.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\The Entertainer.mid"
 # file = r"C:\Users\mauri\OneDrive\Documents\GeneralUser-GS\demo MIDIs\Chopin_Nocturne_Op9_No2.mid"
-file = r"demo_MIDIs\QueenGreatest_hits_Bohemian_Rhapsody.mid"
+# file = r"demo_MIDIs\QueenGreatest_hits_Bohemian_Rhapsody.mid"
 # file = r"demo_MIDIs\E1M1.MID"
 # file = r"demo_MIDIs\C. A. Debussy - Clair De Lune (1903).mid"
 # file = r"demo_MIDIs\Smashmouth_-_All_Star.mid"
@@ -52,7 +52,7 @@ midi_converter(bp, file,
                rebalance_volumes=True,
                color_percussion="A9831C", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D",
                # Store repeated passages once (fewer Timers, toggles within 2 ticks of the plain chain)
-               compress=True, compress_max_error=2)
+               compress=True, compress_max_error=3)
 
 # bp.add(t :=TotebotHead_Blip((0, 0, 0), "CC72C3", (0, 0.5, 100), xaxis=1, zaxis=-2))
 # bp.add(b := Button((0, 0, 2), "CC72CE"))
