@@ -16,5 +16,6 @@ from .prebuilds import * # imports changed so this doesnt work anymore...
 from .rot import *
 from .bases import *
 from .blocks import *
+from .simulator import *
 
 from .preview import *
