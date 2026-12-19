@@ -85,6 +85,7 @@ class CompressionPlan:
     entry_count: int
     max_deviation: int            # worst difference, in ticks, against the uncompressed schedule
     entry_capacity: int           # callers per entry OR
+    settings: list = field(default_factory=list)  # (max_depth, match) used by each stream
 
 
 # ---------------------------------------------------------------------------
@@ -477,7 +478,7 @@ def _plan_streams(schedule, streams, settings, entry_capacity, cache):
         max_deviation = max([max_deviation] + [abs(a - b) for a, b in zip(got, ticks)])
 
     return CompressionPlan(patterns, mains, [list(s) for s in streams], shift, sorted(played_events),
-                           timer_count, entry_count, max_deviation, entry_capacity)
+                           timer_count, entry_count, max_deviation, entry_capacity, list(settings))
 
 
 def plan_compression(schedule, *, max_deviation: int = 2,
