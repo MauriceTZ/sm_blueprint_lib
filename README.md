@@ -209,6 +209,13 @@ adder_outputs = sm.simple_adder_subtractor(bp, bit_length=8)
 To convert MIDI files please take a look at `test_midi_converter.py` for more information.
 [You can check some files that I converted while making this part of the library if interested... click here](https://steamcommunity.com/sharedfiles/filedetails/?id=3684436665)
 
+Some useful options of `midi_converter()`:
+- `compress=True`: every repeated passage is stored once as its own Timer chain (like the patterns of a tracker module), which saves parts. Each note then plays at most `compress_max_error` ticks (default 2) away from the uncompressed version.
+- `dosustain=True`: follows the sustain pedal.
+- `doglitchweld=True` stacks every part in one spot; `False` spreads the notes out so you can watch them play.
+
+`python test_midi_simulation.py` checks the converter without opening the game: it simulates the generated circuit with `LogicSimulator` and compares every note with the MIDI file. `python benchmark_midi_compression.py` compares the part count of every file in `demo_MIDIs` with zip and its LZ77 floor.
+
 
 #### Grid Layouts
 Create organized layouts using NumPy:
