@@ -372,6 +372,7 @@ class SHAPEID:
     Warehouse_Ventilation_Long = "468650b4-5ff7-4be1-9e75-05ed86fd83e0"
     obj_harvests_trees_pine02_p00 = "46a78456-aa4f-409d-98d2-d1fdeac94e41"
     obj_spaceship_wall03 = "46ac20df-dfbc-434f-aaf3-f34ddc2afb42"
+    Large_Digital_Sign = "46d85e5b-353c-4f06-8fd8-b9ddd3443245"
     Glass_Tile_Wedge = "46ef860a-14bd-11ed-861d-0242ac120002"
     obj_destructable_tape_cornertape02 = "46f4a939-b20c-4fae-bf37-8410796a05f2"
     Ship_Light = "47062936-5d28-43ec-81b5-8fdb619e97e4"
@@ -381,6 +382,7 @@ class SHAPEID:
     Office_Table_B = "47d33078-a9b0-4e30-9610-ad0556be5fa2"
     Carrot = "47ece75a-bfca-4e8a-b618-4f609fcea0da"
     obj_destructable_tape_rooftape01 = "48a0b91a-1edb-4695-ba61-c702570563ce"
+    Small_Digital_Sign = "4908ecfb-ec05-42c5-a02a-7675ccc3eb19"
     Large_Pipe_Cap = "49938942-fbb6-444d-bba6-1fb339ee5cf3"
     Net_Block = "4aa2a6f0-65a4-42e3-bf96-7dec62570e0b"
     Spaceship_Floor_Block = "4ad97d49-c8a5-47f3-ace3-d56ba3affe50"
@@ -627,6 +629,7 @@ class SHAPEID:
     License_Plate = "a7fb4293-f623-4a0f-9465-8bc640f0038b"
     Industrial_Beam_Long = "a914fcb5-2509-428e-b8ad-80bf28af9f65"
     Resource_Collector = "a930a42f-63ed-4fb0-933e-56ce8a889cc5"
+    Medium_Digital_Sign = "a96232ef-2778-4c23-8a11-7cbc5b1de8b0"
     Off_Road_Suspension_3 = "a9658eaf-0dd8-46a6-8cac-be6978f19b79"
     Large_Ship_Floor_Mold = "aa3e38ef-21aa-4430-ab56-93c367f4f458"
     Banana = "aa4c9c5e-7fc6-4c27-967f-c550e551c872"
@@ -1001,6 +1004,7 @@ class BLOCK_COLOR:
         Drivers_Saddle_2 = Scrap_Drivers_Seat = Vacuum_Pipe_4 = Gas_Engine_4 = Saddle_2 = Drivers_Seat_3 = Elevator_Lamp = Generator_Pipe_Four_Way = \
         Sensor_2 = Sport_Suspension_3 = Drivers_Seat_4 = Sport_Suspension_4 = Sensor_4 = Woc_Crate = Thruster_1 = Thruster_4 = Warehouse_Wall_Light = \
         Seat_3 = Drivers_Seat_2 = Off_Road_Suspension_1 = Beeswax = Chest = Key_Reader = Drivers_Seat_5 = 'df7f01'
+    Small_Digital_Sign = Medium_Digital_Sign = Large_Digital_Sign = 'df7f01'
     Valve = 'a41717'
     Wires_Long = Wires_Bend = Wires_Short = Wires_Concave_Bend = Wires_Convex_Bend = '2b3f70'
     Stop_Sign = Beware_Farmbots_Sign = Do_Not_Enter_Sign = 'c60000'

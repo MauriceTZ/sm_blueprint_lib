@@ -105,6 +105,20 @@ sensor = sm.Sensor(pos=(1, 1, 0))
 button = sm.Button(pos=(2, 1, 0))
 ```
 
+#### Digital Signs
+```python
+# Small (up to 6 characters), Medium (11) and Large (18)
+sign = sm.SmallDigitalSign(pos=(0, 2, 0), color="DF7F01", controller="hello")
+big = sm.LargeDigitalSign(pos=(0, 3, 0), color="DF7F01", controller=("Hola mundo", 3))  # (text, style 1-8)
+sign.text = "bye"  # read or change the text and the style at any time
+sign.selected = 2
+
+# The state lives in controller.data as a serialized Lua value; these two read and write any such "data"
+sm.decode_lua_data(sign.controller.data)  # {'text': 'bye', 'selected': 2}
+sm.encode_lua_data({"text": "bye", "selected": 2})
+```
+`python test_digital_signs.py` checks them against a blueprint saved by the game.
+
 #### Industrial Components
 ```python
 # Engines and wheels

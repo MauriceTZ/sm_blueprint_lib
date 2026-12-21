@@ -224,6 +224,39 @@ class Timer(BaseLogicPart):
         self._box = vec3(1, 2, 1)
 
 @dataclass
+class SmallDigitalSign(BaseDigitalSignPart):
+    """Class that represents a Small Digital Sign (up to 6 characters).
+    """
+    shapeId: str = field(kw_only=True, default=SHAPEID.Small_Digital_Sign)
+    MAX_TEXT_LENGTH = 6
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._box = vec3(3, 2, 1)
+
+@dataclass
+class MediumDigitalSign(BaseDigitalSignPart):
+    """Class that represents a Medium Digital Sign (up to 11 characters).
+    """
+    shapeId: str = field(kw_only=True, default=SHAPEID.Medium_Digital_Sign)
+    MAX_TEXT_LENGTH = 11
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._box = vec3(5, 2, 1)
+
+@dataclass
+class LargeDigitalSign(BaseDigitalSignPart):
+    """Class that represents a Large Digital Sign (up to 18 characters).
+    """
+    shapeId: str = field(kw_only=True, default=SHAPEID.Large_Digital_Sign)
+    MAX_TEXT_LENGTH = 18
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._box = vec3(8, 2, 1)
+
+@dataclass
 class TotebotHead_Bass(BaseTotebotHeadPart):
     """Class that represents a Totebot Head: Bass.
     """
