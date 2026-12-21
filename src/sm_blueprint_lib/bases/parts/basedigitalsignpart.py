@@ -57,6 +57,17 @@ class BaseDigitalSignPart(BaseLogicPart):
                             the menu only shows the text before the first one. The font size
                             is picked from the widest line, so many lines can go past the top
                             and bottom of the sign.
+
+        Characters (seen in game with demo_digital_signs.py --chars): the sign's font draws
+        printable ASCII and Latin-1 (U+0020-007E, U+00A0-00FF), Latin Extended-A, Greek and
+        Cyrillic letters, general punctuation (– — ‘ ’ “ ” • … ‰ ‹ › ‼), currency and
+        letterlike symbols (€ ₽ ₹ ₿ ™ № ℃), superscripts, subscripts and fractions (⁴ ₂ ⅓).
+        Arrows, math operators (− ≤ ≥ ≠ √ ∞), box drawing, block elements, geometric shapes,
+        other symbols (★ ♥ ✓), Japanese, Chinese, Korean and other scripts, and emoji show as
+        a box; characters above U+FFFF (most emoji) as two boxes. Control characters show as
+        a box too, except: U+0000 ends the text (nothing after it is shown), tab, U+000B and
+        U+000C show as a space, and U+000D is a line break like U+000A. Color tags such as
+        #FF0000 are shown as they are.
         """
         return self._state().get("text", "")
 

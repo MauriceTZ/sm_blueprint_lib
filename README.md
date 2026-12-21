@@ -117,6 +117,9 @@ sign.selected = 2
 # and from about twice the limit it goes past the sign's edges.
 # Line breaks: "hola\\nmundo" (backslash + n) is what the game saves when you type \n in the menu;
 # a real newline, "hola\nmundo", also works but the menu only shows its first line.
+# Characters: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic, punctuation such as – “ ” … and
+# symbols such as € ™ ½ show; arrows, math operators, box drawing, blocks, shapes, CJK and emoji
+# show as a box (details in the docstring of the text property).
 two_lines = sm.MediumDigitalSign(pos=(0, 5, 0), color="DF7F01", controller="hola\\nmundo")
 
 # With no logic input a sign always shows its text; with one, only while the input is on
