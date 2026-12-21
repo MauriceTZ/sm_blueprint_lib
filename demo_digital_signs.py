@@ -6,6 +6,7 @@ Run from the repository root:
     python demo_digital_signs.py "My blueprint name"  -> another name
     python demo_digital_signs.py --switch             -> also wires a Switch to a sign
     python demo_digital_signs.py --experiments        -> blueprint "Digital Signs experiments"
+    python demo_digital_signs.py --chars              -> blueprints "Digital Signs chars 1" to 3
     python demo_digital_signs.py --inspect "Name"     -> prints what the game saved in the signs
                                                          of a blueprint (name or blueprint.json path)
 
@@ -29,6 +30,17 @@ What to look at in "Digital Signs experiments":
     2. "real" row: text with real line breaks (the newline character, "\n" in Python).
     3. "lit" row: the same texts with a backslash and an "n" (two characters, "\\n" in Python).
        The first sign of each row says which one it is.
+
+What to look at in "Digital Signs chars 1" to 3 (which characters the signs can show):
+    Each Small sign shows a character's code (hex) and the character between brackets, e.g.
+    "E9[é]". A blank between the brackets means it isn't drawn, "[]" that it takes no space,
+    a box or "?" that the font has no glyph for it. The Large signs on the left name each row.
+    1. U+0000-00FF: the first 256 code points, control characters included. In Unicode,
+       0x80-0x9F are control characters; the symbols Windows puts there (€, …, “) are on 2.
+    2. Letters: those Windows 0x80-0x9F symbols, Latin Extended-A, Greek and Cyrillic.
+    3. Symbols: punctuation, currency, fractions, arrows, math, box drawing, blocks, shapes,
+       misc symbols, other scripts (Japanese, Chinese, Korean, Hebrew, Arabic, Thai, Hindi),
+       emoji, and a last row with #RRGGBB color tags, in case the sign reads them.
 
 The text is not visible in blueprint.json: it lives in the part's "data" string (base64 of an
 LZ4-compressed Lua value). --inspect decodes it, so you can check what the game saves when you
@@ -89,6 +101,76 @@ EXPERIMENT_ROWS = [
     # 3. Backslash + n (two characters)
     newline_row("\\n", "lit"),
 ]
+
+
+def chars(text):
+    return [ord(c) for c in text]
+
+
+# Character tables for --chars: (title, [(row label, code points), ...]). Groups longer than
+# 16 characters continue on the next rows.
+CHAR_TABLES = [
+    ("U+0000-00FF", [(f"U+{start:04X}", list(range(start, start + 16)))
+                     for start in range(0x00, 0x100, 16)]),
+    ("Letters", [
+        # What "extended ASCII" 0x80-0x9F means on Windows; in Unicode they live elsewhere
+        ("Win-1252 80-9F", chars(bytes(range(0x80, 0xA0)).decode("cp1252", errors="ignore"))),
+        ("Latin Ext-A", chars("ĀāĂăĄąĆćČčĎďĘęĚěĞğİıŁłŃńŇňŐőŒœŘřŚśŞşŠšŢţŤťŮůŰűŸŹźŻżŽž")),
+        ("Greek", [*range(0x391, 0x3A2), *range(0x3A3, 0x3AA), *range(0x3B1, 0x3CA)]),
+        ("Cyrillic", [*range(0x410, 0x450), *chars("ЁёЇїІіЄєЎў")]),
+    ]),
+    ("Symbols", [
+        ("Punctuation", [*range(0x2010, 0x2028), *chars("‰′″‹›‼⁄")]),
+        ("Currency etc", chars("€₽₹₩₺₿₴₱₫₪ℓ™№℃℉Ω")),
+        ("Fractions", chars("⅓⅔⅛⅜⅝⅞⁰⁴⁵⁶⁷⁸⁹₀₁₂")),
+        ("Arrows", chars("←↑→↓↔↕↖↗↘↙⇐⇑⇒⇓⇔↺")),
+        ("Math", chars("−√∞∫≈≠≡≤≥∂∆∇∑∏∈∅")),
+        ("Box drawing", chars("─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬╭╮╯╰━┃┏┓┗┛")),
+        ("Blocks", list(range(0x2580, 0x25A0))),
+        ("Shapes", chars("■□▪▫▲△►▼▽◄◆◇○●◎◯")),
+        ("Misc symbols", chars("☀☁☂☃★☆☎☐☑☒☺☻♠♣♥♦♪♫⚠⚡✓✔✗✘✚❤❗➜")),
+        ("Other scripts", chars("あいうアイウ中文字한국어שمกअ")),
+        ("Emoji", chars("😀😂😎👍👋🔥⭐🎵🚗🏠💡🔧⚙🛠🐟🍕")),
+    ]),
+]
+# Last row of the "Symbols" table: color tags as used in the game's other texts (#RRGGBB),
+# in case the sign reads them instead of showing them
+MARKUP_TEXTS = ["#FF0000red", "#00FF00green", "#0000FFblue", "##two", "a#FFFFFFb"]
+
+
+def code_label(code):
+    """Code of a character and the character between brackets, e.g. "E9[é]" or "2588[█]":
+    a blank between the brackets means it isn't drawn, "[]" that it takes no space."""
+    return f"{code:02X}[{chr(code)}]" if code <= 0xFF else f"{code:04X}[{chr(code)}]"
+
+
+def build_char_table(title, groups, markup=False):
+    """A label column (Large signs) and up to 16 Small signs per row, touching each other."""
+    signs = []
+
+    def add(cls, x, z, text):
+        sign = cls((x, 0, z), ORANGE, text)
+        signs.append((sign, text, 1))
+
+    rows = []  # (label or None, codes)
+    for label, codes in groups:
+        for start in range(0, len(codes), 16):
+            rows.append((label if start == 0 else None, codes[start:start + 16]))
+    row_count = len(rows) + 1 + (1 if markup else 0)  # + title (+ markup row)
+    z = (row_count - 1) * 2
+    add(LargeDigitalSign, 0, z, title)
+    for label, codes in rows:
+        z -= 2
+        if label:
+            add(LargeDigitalSign, 0, z, label)
+        for column, code in enumerate(codes):
+            add(SmallDigitalSign, 9 + column * WIDTH[SmallDigitalSign], z, code_label(code))
+    if markup:
+        z -= 2
+        add(LargeDigitalSign, 0, z, "Markup #RRGGBB")
+        for column, text in enumerate(MARKUP_TEXTS):
+            add(MediumDigitalSign, 9 + column * WIDTH[MediumDigitalSign], z, text)
+    return signs
 
 
 def describe_text(text):
@@ -184,6 +266,17 @@ def main():
         if not ARGS:
             sys.exit("Usage: python demo_digital_signs.py --inspect \"blueprint name or path\"")
         inspect(ARGS[0])
+        return
+
+    if "--chars" in FLAGS:
+        prefix = ARGS[0] if ARGS else "Digital Signs chars"
+        for number, (title, groups) in enumerate(CHAR_TABLES, 1):
+            signs = build_char_table(title, groups, markup=(title == "Symbols"))
+            bp = Blueprint()
+            bp.add([sign for sign, _, _ in signs])
+            check(bp, signs)
+            print(f"{title}: {len(signs)} signs, all checks OK")
+            save(f"{prefix} {number}", bp)
         return
 
     experiments = "--experiments" in FLAGS
