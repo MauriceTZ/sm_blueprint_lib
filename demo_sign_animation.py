@@ -27,6 +27,10 @@ the current folder instead.
        wide 10 of them are. One sign for spaces (space, NBSP, tab, U+2002-200A, U+202F,
        next to a line of digits) and one for glyphs. This is what a character grid needs.
     5. ASCII art: a shaded sphere, 40x20 characters, in one Small sign.
+    6. Grid art: the same sphere drawn only with characters of one width (see "Character
+       grid" below), 39x16, so every column lines up.
+    7. Color grid: a sphere split into 6 colored slices, one sign per color in one spot, on
+       the same grid. If the layers line up, the slices meet without gaps or overlaps.
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):
@@ -37,6 +41,15 @@ wait for it to stop before turning it on again):
     3. Video: a sphere lit by a light that turns around it, 16 frames of 4 ticks, 24x12
        characters. Its last line is spaces and a dot, wider than the picture, so that every
        frame is placed the same way (texts look centered on their widest line).
+    4. Grid video: the same video on the character grid, 29x12, 16 frames of 4 ticks.
+
+Character grid (measured in game with "Sign layers test"): texts overlay, later signs on top;
+empty lines, leading and trailing spaces all count; lines are left-aligned in a block centered
+on the widest line. The font is proportional, with the widths of Noto Sans / Open Sans, but
+the digits, "+", "=" and the figure space U+2007 measured exactly the same width, 0.572 em. In
+those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
+so text made only of these characters is a true grid. A line is 1.39 em tall, so a grid cell
+is 2.43 times as tall as it is wide.
 
 How the frames are switched: one sign per frame, all in one spot. A loop of delays turns on
 one frame after another, each for the same number of ticks: an OR gate (frame 0) takes the
@@ -52,6 +65,7 @@ from src.sm_blueprint_lib import *
 
 ORANGE = "DF7F01"  # default color of the signs: cyan text with style 1
 RED, GREEN, BLUE, YELLOW = "D02525", "25D040", "0A3EE2", "E8D020"
+SLICE_COLORS = [RED, "F06010", YELLOW, GREEN, BLUE, "8F2DD0"]  # red, orange, yellow, green, blue, purple
 FLAGS = set(sys.argv[1:])
 
 SIGN_Z = 6           # height of the signs (labels go below them)
@@ -217,6 +231,61 @@ def video_frames(count=16, width=24, height=12):
     return frames
 
 
+# The character grid: the figure space (blank) and 9 characters of the same width, from light
+# to dark, picked to spread evenly by how much ink each has in Noto Sans
+GRID_RAMP = "\u2007~¬÷×¤7398"
+FIGURE_SPACE = GRID_RAMP[0]
+CELL_ASPECT = 2.43  # a grid cell is 1.39 em tall and 0.572 em wide
+
+
+def sphere_cells(rows, light):
+    """A sphere seen from the front on the character grid, as wide as it is tall: for each
+    cell, None outside the sphere, else (brightness 0-1, angle around the center)."""
+    cols = round(rows * CELL_ASPECT)
+    length = math.sqrt(sum(c * c for c in light))
+    lx, ly, lz = (c / length for c in light)
+    grid = []
+    for j in range(rows):
+        y = 1 - (j + 0.5) / rows * 2  # up is positive
+        row = []
+        for i in range(cols):
+            x = (i + 0.5) / cols * 2 - 1
+            d = x * x + y * y
+            if d > 1:
+                row.append(None)
+            else:
+                bright = max(0.0, x * lx + y * ly + math.sqrt(1 - d) * lz)
+                row.append((bright, math.atan2(y, x)))
+        grid.append(row)
+    return grid
+
+
+def grid_char(bright):
+    """The darkest character inside the sphere is the lightest glyph, never the blank."""
+    return GRID_RAMP[1 + min(len(GRID_RAMP) - 2, int(bright * (len(GRID_RAMP) - 1)))]
+
+
+def grid_text(cells, keep=lambda cell: True):
+    """Text of a grid: every row has exactly one character per cell (the figure space where
+    there is nothing, or where keep() says no), so every row has the same width."""
+    return "\n".join("".join(grid_char(cell[0]) if cell and keep(cell) else FIGURE_SPACE for cell in row)
+                     for row in cells)
+
+
+def slice_layers(cells, colors):
+    """One text per color: the cells whose angle falls in that color's slice."""
+    n = len(colors)
+    def slice_of(cell):
+        return int((cell[1] + math.pi) / (2 * math.pi) * n) % n
+    return [(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), color) for k, color in enumerate(colors)]
+
+
+def grid_video_frames(count=16, rows=12):
+    """The video's turning light, drawn on the character grid."""
+    return [grid_text(sphere_cells(rows, (math.cos(2 * math.pi * k / count), 0.35, math.sin(2 * math.pi * k / count))))
+            for k in range(count)]
+
+
 def widths_text(entries):
     """One line per character: "|" + 10 of it + "|" and its name after."""
     return "\n".join(f"|{char * 10}|  {name}" for name, char in entries)
@@ -260,6 +329,15 @@ def layers_blueprint():
     # 5. ASCII art
     b.stack(76, SIGN_Z + 4, [("\n".join(sphere(40, 20, (-0.6, 0.6, 0.55))), ORANGE)])
     b.label(77.5, "ASCII art 40x20")
+
+    # 6. Grid art: the same sphere on the character grid
+    light = (-0.6, 0.6, 0.55)
+    b.stack(96, SIGN_Z + 4, [(grid_text(sphere_cells(16, light)), ORANGE)])
+    b.label(97.5, "Grid art 39x16")
+
+    # 7. Color grid: one sign per colored slice, in one spot
+    b.stack(116, SIGN_Z + 4, slice_layers(sphere_cells(16, light), SLICE_COLORS))
+    b.label(117.5, "Color grid")
     return b
 
 
@@ -291,6 +369,11 @@ def animation_blueprint():
     video = b.stack(56, SIGN_Z + 2, [(text, ORANGE) for text in video_frames()])
     b.label(57.5, "Video (switch)")
     frame_loop(b, video, 4, switch_next_to_label(57.5), cells(52), "Video, 4 ticks")
+
+    # 4. Grid video: the same video on the character grid
+    grid_video = b.stack(78, SIGN_Z + 2, [(text, ORANGE) for text in grid_video_frames()])
+    b.label(79.5, "Grid vid (switch)")
+    frame_loop(b, grid_video, 4, switch_next_to_label(79.5), cells(74), "Grid video, 4 ticks")
     return b
 
 
