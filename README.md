@@ -105,6 +105,33 @@ sensor = sm.Sensor(pos=(1, 1, 0))
 button = sm.Button(pos=(2, 1, 0))
 ```
 
+#### Digital Signs
+```python
+# Small, Medium and Large: their menus take 6, 11 and 18 characters
+sign = sm.SmallDigitalSign(pos=(0, 2, 0), color="DF7F01", controller="hello")
+big = sm.LargeDigitalSign(pos=(0, 3, 0), color="DF7F01", controller=("Hola mundo", 3))  # (text, style 1-8)
+sign.text = "bye"  # read or change the text and the style at any time
+sign.selected = 2
+
+# Text is stored exactly as given. Longer text is allowed: the game shows it with a smaller font,
+# and from about twice the limit it goes past the sign's edges.
+# Line breaks: "hola\\nmundo" (backslash + n) is what the game saves when you type \n in the menu;
+# a real newline, "hola\nmundo", also works but the menu only shows its first line.
+# Characters: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic, punctuation such as – “ ” … and
+# symbols such as € ™ ½ show; arrows, math operators, box drawing, blocks, shapes, CJK and emoji
+# show as a box (details in the docstring of the text property).
+two_lines = sm.MediumDigitalSign(pos=(0, 5, 0), color="DF7F01", controller="hola\\nmundo")
+
+# With no logic input a sign always shows its text; with one, only while the input is on
+switch = sm.Switch(pos=(0, 7, 0), color="222222")
+sm.connect(switch, two_lines)
+
+# The state lives in controller.data as a serialized Lua value; these two read and write any such "data"
+sm.decode_lua_data(sign.controller.data)  # {'text': 'bye', 'selected': 2}
+sm.encode_lua_data({"text": "bye", "selected": 2})
+```
+`python test_digital_signs.py` checks them against data saved by the game. `python demo_digital_signs.py` builds test blueprints to check them in game, and with `--inspect "name"` it prints what the game saved in the signs of a blueprint.
+
 #### Industrial Components
 ```python
 # Engines and wheels

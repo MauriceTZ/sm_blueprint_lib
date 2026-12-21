@@ -6,3 +6,4 @@ from .timercontroller import *
 from .totebotheadcontroller import *
 from .lightcontroller import *
 from .gearcontroller import *
+from .digitalsigncontroller import *
