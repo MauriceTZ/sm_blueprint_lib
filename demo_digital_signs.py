@@ -20,8 +20,8 @@ What to look at in "Digital Signs test" (rows from top to bottom):
     3. Edge cases: an empty sign, non-ASCII text, symbols, lowercase, and Medium/Large
        signs with a non-default style.
     4. Paint colors: the same sign painted in other colors.
-    With --switch: a Switch wired to the sign "switch", to see whether a sign reacts to a
-    logic input (its controller has an "active" field).
+    With --switch: a Switch wired to the sign "switch"; the sign shows its text only while
+    the switch is on.
 
 What to look at in "Digital Signs experiments":
     1. Text longer than the limit: each size with limit + 2 characters and twice the limit,

@@ -119,6 +119,10 @@ sign.selected = 2
 # a real newline, "hola\nmundo", also works but the menu only shows its first line.
 two_lines = sm.MediumDigitalSign(pos=(0, 5, 0), color="DF7F01", controller="hola\\nmundo")
 
+# With no logic input a sign always shows its text; with one, only while the input is on
+switch = sm.Switch(pos=(0, 7, 0), color="222222")
+sm.connect(switch, two_lines)
+
 # The state lives in controller.data as a serialized Lua value; these two read and write any such "data"
 sm.decode_lua_data(sign.controller.data)  # {'text': 'bye', 'selected': 2}
 sm.encode_lua_data({"text": "bye", "selected": 2})

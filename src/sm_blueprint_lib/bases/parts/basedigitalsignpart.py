@@ -16,6 +16,9 @@ class BaseDigitalSignPart(BaseLogicPart):
         SmallDigitalSign((0, 0, 0), "DF7F01", "hello")
         MediumDigitalSign((0, 0, 0), "DF7F01", ("hello", 2))
         MediumDigitalSign((0, 0, 0), "DF7F01", "hola\\nmundo")  # two lines, as the game saves them
+
+    A sign can take a logic input (e.g. connect(switch, sign)). With no input it always shows
+    its text; with one, it shows the text while the input is on and stays blank otherwise.
     """
     controller: DigitalSignController = field(default_factory=DigitalSignController)
     # Characters the sign's menu accepts. Longer text can still be set, see text.
