@@ -50,7 +50,9 @@ class BaseDigitalSignPart(BaseLogicPart):
 
     @property
     def selected(self) -> int:
-        """Style (text color) picked in the sign's menu, from 1 to 8."""
+        """Style picked in the sign's menu, from 1 to 8: the screen's background and text color.
+        With style 1 the text takes the part's paint color (the default orange gives cyan text).
+        """
         return self._state().get("selected", 1)
 
     @selected.setter
