@@ -30,7 +30,14 @@ the current folder instead.
     6. Grid art: the same sphere drawn only with characters of one width (see "Character
        grid" below), 39x16, so every column lines up.
     7. Color grid: a sphere split into 6 colored slices, one sign per color in one spot, on
-       the same grid. If the layers line up, the slices meet without gaps or overlaps.
+       the same grid. Every layer has the same first line, "~" at the first and the last
+       column, so that all of them are centered on the full width (see "Centering" below).
+    8. Anchors: is there an invisible character that counts as text when the game centers a
+       sign? Each sign is a candidate character, 10 figure spaces and an "8". If the
+       character counts, the "8" lands where the right "8" of the reference sign ("8" + 10
+       figure spaces + "8") lands, at the same size; if it is skipped like a space, the "8"
+       lands much further right and is bigger (only its own width gets measured, so it gets
+       the normal font). Its code is on the sign below.
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):
@@ -39,13 +46,22 @@ wait for it to stop before turning it on again):
     2. Speed: counters 0-9 that change every 1, 2, 4 and 8 ticks (40, 20, 10 and 5 frames per
        second), to see which speeds the signs keep up with.
     3. Video: a sphere lit by a light that turns around it, 16 frames of 4 ticks, 24x12
-       characters. Its last line is spaces and a dot, wider than the picture, so that every
-       frame is placed the same way (texts look centered on their widest line).
+       characters. Its last line is spaces and a dot, meant to place every frame the same
+       way; it doesn't, because leading spaces don't count for centering (see "Centering"),
+       so the frames jump sideways. Kept to compare with the grid video.
     4. Grid video: the same video on the character grid, 29x12, 16 frames of 4 ticks.
 
-Character grid (measured in game with "Sign layers test"): texts overlay, later signs on top;
-empty lines, leading and trailing spaces all count; lines are left-aligned in a block centered
-on the widest line. The font is proportional, with the widths of Noto Sans / Open Sans, but
+Seen in game: texts overlay, later signs on top; frames switch cleanly (one frame on at a time,
+nothing blank or doubled in recordings at 30 fps).
+
+Centering (measured in game): a text is centered on the width of its widest line *without*
+its leading and trailing spaces, and every line is then drawn from that left edge, leading
+spaces included. Empty lines do count for the height. So text that should line up across
+several signs needs the same widest line in each of them, e.g. an identical line with a
+visible character at its first and last column.
+
+Character grid (measured in game): the font is proportional, with the widths of Noto Sans /
+Open Sans, but
 the digits, "+", "=" and the figure space U+2007 measured exactly the same width, 0.572 em. In
 those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
 so text made only of these characters is a true grid. A line is 1.39 em tall, so a grid cell
@@ -272,12 +288,27 @@ def grid_text(cells, keep=lambda cell: True):
                      for row in cells)
 
 
+def anchored(text, cols):
+    """Adds a first line with "~" at the first and the last column (and an empty last line,
+    to keep the picture vertically centered). The game centers a text on its widest line
+    without leading and trailing spaces, so layers that share this line all get the full
+    width and line up, whatever each of them draws."""
+    return "~" + FIGURE_SPACE * (cols - 2) + "~\n" + text + "\n"
+
+
 def slice_layers(cells, colors):
     """One text per color: the cells whose angle falls in that color's slice."""
     n = len(colors)
     def slice_of(cell):
         return int((cell[1] + math.pi) / (2 * math.pi) * n) % n
-    return [(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), color) for k, color in enumerate(colors)]
+    return [(anchored(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), len(cells[0])), color)
+            for k, color in enumerate(colors)]
+
+
+# Candidates for an invisible anchor: characters that draw nothing but may count as text
+ANCHOR_CANDIDATES = [("8 (ref)", "8"), ("0020", " "), ("2007", "\u2007"), ("200B", "\u200b"),
+                     ("200C", "\u200c"), ("200D", "\u200d"), ("2060", "\u2060"), ("FEFF", "\ufeff"),
+                     ("034F", "\u034f"), ("180E", "\u180e"), ("2800", "\u2800"), ("3164", "\u3164")]
 
 
 def grid_video_frames(count=16, rows=12):
@@ -335,9 +366,16 @@ def layers_blueprint():
     b.stack(96, SIGN_Z + 4, [(grid_text(sphere_cells(16, light)), ORANGE)])
     b.label(97.5, "Grid art 39x16")
 
-    # 7. Color grid: one sign per colored slice, in one spot
+    # 7. Color grid: one sign per colored slice, in one spot, all with the same anchor line
     b.stack(116, SIGN_Z + 4, slice_layers(sphere_cells(16, light), SLICE_COLORS))
     b.label(117.5, "Color grid")
+
+    # 8. Anchors: candidate + 10 figure spaces + "8", one sign each, code on a sign below
+    for i, (code, char) in enumerate(ANCHOR_CANDIDATES):
+        x, z = 136 + (i % 4) * 9, 15 - (i // 4) * 5
+        b.stack(x, z, [(char + FIGURE_SPACE * 10 + "8", ORANGE)])
+        b.sign(MediumDigitalSign, (x - 1, 0, z - 2), code)
+    b.label(150, "Anchors")
     return b
 
 
