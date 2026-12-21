@@ -225,7 +225,7 @@ class Timer(BaseLogicPart):
 
 @dataclass
 class SmallDigitalSign(BaseDigitalSignPart):
-    """Class that represents a Small Digital Sign (up to 6 characters).
+    """Class that represents a Small Digital Sign (its menu takes 6 characters).
     """
     shapeId: str = field(kw_only=True, default=SHAPEID.Small_Digital_Sign)
     MAX_TEXT_LENGTH = 6
@@ -236,7 +236,7 @@ class SmallDigitalSign(BaseDigitalSignPart):
 
 @dataclass
 class MediumDigitalSign(BaseDigitalSignPart):
-    """Class that represents a Medium Digital Sign (up to 11 characters).
+    """Class that represents a Medium Digital Sign (its menu takes 11 characters).
     """
     shapeId: str = field(kw_only=True, default=SHAPEID.Medium_Digital_Sign)
     MAX_TEXT_LENGTH = 11
@@ -247,7 +247,7 @@ class MediumDigitalSign(BaseDigitalSignPart):
 
 @dataclass
 class LargeDigitalSign(BaseDigitalSignPart):
-    """Class that represents a Large Digital Sign (up to 18 characters).
+    """Class that represents a Large Digital Sign (its menu takes 18 characters).
     """
     shapeId: str = field(kw_only=True, default=SHAPEID.Large_Digital_Sign)
     MAX_TEXT_LENGTH = 18

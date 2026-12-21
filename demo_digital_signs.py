@@ -22,7 +22,7 @@ What to look at in "Digital Signs test" (rows from top to bottom):
     With --switch: a Switch wired to the sign "switch", to see whether a sign reacts to a
     logic input (its controller has an "active" field).
 
-What to look at in "Digital Signs experiments" (these skip the library's checks on purpose):
+What to look at in "Digital Signs experiments":
     1. Text longer than the limit: each size with limit + 2 characters and twice the limit,
        written as "0123456789ABC..." so you can see where it gets cut; and one with spaces,
        to see whether it wraps.
@@ -132,7 +132,7 @@ def inspect(name_or_path):
     print(f"{count} part(s) with data in {path}")
 
 
-def build(rows, check_limits):
+def build(rows):
     """Places the rows top to bottom. With the default rotation of interactable parts
     (xaxis=1, zaxis=-2) a sign stands upright: it spans x..x+width and z..z+2."""
     signs = []  # (sign, text, style)
@@ -142,12 +142,7 @@ def build(rows, check_limits):
         x = 0
         z = top_z - row_index * ROW_HEIGHT  # first row on top
         for cls, text, style, color in row:
-            if check_limits:
-                sign = cls((x, 0, z), color, (text, style))
-            else:
-                # Writes the state directly, skipping the length check on purpose
-                sign = cls((x, 0, z), color)
-                sign.controller.data = encode_lua_data({"text": text, "selected": style})
+            sign = cls((x, 0, z), color, (text, style))
             signs.append((sign, text, style))
             x += WIDTH[cls] + 1
     return signs, x
@@ -193,7 +188,7 @@ def main():
 
     experiments = "--experiments" in FLAGS
     name = ARGS[0] if ARGS else ("Digital Signs experiments" if experiments else "Digital Signs test")
-    signs, x = build(EXPERIMENT_ROWS if experiments else TEST_ROWS, check_limits=not experiments)
+    signs, x = build(EXPERIMENT_ROWS if experiments else TEST_ROWS)
 
     bp = Blueprint()
     if "--switch" in FLAGS:

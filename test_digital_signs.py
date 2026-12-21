@@ -27,6 +27,10 @@ GAME_BLUEPRINT = """
 ]}], "version": 4}
 """
 
+# Medium sign where "hola\nmundo" was typed in the game's menu: the game saves a backslash
+# and an n (two characters), not a newline
+GAME_LINE_BREAK_DATA = "0ExVQQAAAAEFAAAAAgIFAPAGAHRleHQEAAAAC2hvbGFcbm11bmRvEACwCHNlbGVjdGVkCAE"
+
 
 def check(condition, message):
     if not condition:
@@ -69,14 +73,11 @@ def test_new_signs():
     empty = LargeDigitalSign((0, 0, 0), "DF7F01")
     check((empty.text, empty.selected) == ("", 1), "an empty sign has no text and style 1")
 
+    # Text longer than the menu's limit is kept as is (the game shows it with a smaller font)
     for cls, limit in ((SmallDigitalSign, 6), (MediumDigitalSign, 11), (LargeDigitalSign, 18)):
-        cls((0, 0, 0), "DF7F01", "x" * limit)
-        try:
-            cls((0, 0, 0), "DF7F01", "x" * (limit + 1))
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"{cls.__name__} accepted {limit + 1} characters")
+        check(cls.MAX_TEXT_LENGTH == limit, f"{cls.__name__}.MAX_TEXT_LENGTH")
+        long_text = "x" * (limit * 2 + 3)
+        check(cls((0, 0, 0), "DF7F01", long_text).text == long_text, f"{cls.__name__} changed long text")
     for bad in (0, 9, 2.5):
         try:
             small.selected = bad
@@ -91,6 +92,22 @@ def test_new_signs():
     loaded = load_blueprint_from_string(dump_string_from_blueprint(bp))
     check([(s.text, s.selected) for s in loaded.bodies[0].childs]
           == [("hello", 1), ("otro texto", 3), ("", 1)], "blueprint round trip")
+
+
+def test_line_breaks():
+    # What the game saved re-encodes byte for byte, and a sign with backslash + n matches it
+    check(decode_lua_data(GAME_LINE_BREAK_DATA) == {"text": "hola\\nmundo", "selected": 1},
+          "game line break data")
+    check(encode_lua_data(decode_lua_data(GAME_LINE_BREAK_DATA)) == GAME_LINE_BREAK_DATA,
+          "re-encoding changed the game's line break data")
+    two_chars = MediumDigitalSign((0, 0, 0), "DF7F01", "hola\\nmundo")
+    check(two_chars.controller.data == GAME_LINE_BREAK_DATA, "backslash + n should match the game")
+    check(len(two_chars.text) == 11, "backslash + n is two characters")
+
+    # A real newline is kept as one character: the library doesn't convert either form
+    one_char = MediumDigitalSign((0, 0, 0), "DF7F01", "hola\nmundo")
+    check(one_char.text == "hola\nmundo" and len(one_char.text) == 10, "real newline changed")
+    check(one_char.controller.data != GAME_LINE_BREAK_DATA, "the two forms should be stored differently")
 
 
 def test_lua_values():
@@ -118,7 +135,7 @@ def test_lz4():
 
 
 if __name__ == "__main__":
-    for test in (test_game_blueprint, test_new_signs, test_lua_values, test_lz4):
+    for test in (test_game_blueprint, test_new_signs, test_line_breaks, test_lua_values, test_lz4):
         test()
         print(f"{test.__name__}: OK")
     print("ALL OK")

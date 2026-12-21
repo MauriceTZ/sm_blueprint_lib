@@ -8,16 +8,17 @@ from ...luadata import decode_lua_data, encode_lua_data
 
 @dataclass
 class BaseDigitalSignPart(BaseLogicPart):
-    """Base class for Digital Signs.
+    r"""Base class for Digital Signs.
 
     The text and the style live in the controller's "data"; read or change them with the
     text and selected properties. The controller can be given as a DigitalSignController,
     a dict, a text or a tuple (text, selected):
         SmallDigitalSign((0, 0, 0), "DF7F01", "hello")
         MediumDigitalSign((0, 0, 0), "DF7F01", ("hello", 2))
+        MediumDigitalSign((0, 0, 0), "DF7F01", "hola\\nmundo")  # two lines, as the game saves them
     """
     controller: DigitalSignController = field(default_factory=DigitalSignController)
-    # Characters the sign's menu accepts
+    # Characters the sign's menu accepts. Longer text can still be set, see text.
     MAX_TEXT_LENGTH: ClassVar[int] = 6
 
     def __post_init__(self):
@@ -38,14 +39,26 @@ class BaseDigitalSignPart(BaseLogicPart):
 
     @property
     def text(self) -> str:
-        """Text shown on the sign."""
+        r"""Text shown on the sign, stored exactly as given. What the game does with it:
+
+        Length: the sign's menu accepts up to MAX_TEXT_LENGTH characters, but longer text is
+        kept. Text that doesn't fit at the normal size is shown with a smaller font, and from
+        about twice MAX_TEXT_LENGTH it goes past the sign's edges (it is not cut or wrapped).
+        The menu shows it cut to MAX_TEXT_LENGTH; the full text stays unless it is edited there.
+
+        Line breaks, two ways (as written in Python):
+            "hola\\nmundo"  backslash + n (two characters), what the game saves when you type
+                            \n in the menu. The menu shows it, and it counts towards the limit.
+                            The font size is picked as if the text were a single line.
+            "hola\nmundo"   a real newline (one character): also shown as a line break, but
+                            the menu only shows the text before the first one. The font size
+                            is picked from the widest line, so many lines can go past the top
+                            and bottom of the sign.
+        """
         return self._state().get("text", "")
 
     @text.setter
     def text(self, text: str):
-        if len(text) > self.MAX_TEXT_LENGTH:
-            raise ValueError(f"A {type(self).__name__} holds at most {self.MAX_TEXT_LENGTH} "
-                             f"characters, got {len(text)}: {text!r}")
         self._update_state(text=text)
 
     @property
