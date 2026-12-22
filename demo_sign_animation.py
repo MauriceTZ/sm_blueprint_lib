@@ -74,11 +74,11 @@ those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" an
 so text made only of these characters is a true grid. A line is 1.41 em tall, so a grid cell
 is 2.49 times as tall as it is wide (measured with the ruler, in both fonts).
 
-How the frames are switched: one sign per frame, all in one spot. A loop of delays turns on
-one frame after another, each for the same number of ticks: an OR gate (frame 0) takes the
-start pulse and the end of the loop, an AND gate with the switch lets the loop go on, and a
-Timer per frame passes the pulse along. Each frame sign is driven by one part. The loop is
-simulated before saving, to check that exactly one frame is on at each tick.
+How the frames are switched: sm.sign_animation (prebuilds/sign_animation.py) puts one sign per
+frame in one spot and turns them on one after another with a loop of delays; each frame sign is
+driven by one part. The grid text helpers (GRID_RAMP, align_grid, with_full_line...) come from
+sm.sign_grid. Every loop is simulated before saving, to check that exactly one frame is on at
+each tick.
 """
 import math
 import sys
@@ -122,78 +122,15 @@ class Builder:
         """A Large sign centered under an exhibit."""
         return self.sign(LargeDigitalSign, (round(center_x - 4), 0, z), text)
 
-
-def cells(x0, width=6):
-    """Positions on the ground behind the signs, row by row."""
-    i = 0
-    while True:
-        yield x0 + i % width, LOGIC_Y + i // width, 0
-        i += 1
-
-
-def delay_timer(pos, ticks):
-    """A Timer that delays its input by `ticks` ticks (at least 1)."""
-    seconds, rest = divmod(ticks - 1, 40)
-    return Timer(pos, "0000FF", (seconds, rest))
-
-
-def frame_loop(b, frames, frame_ticks, switch, grid, label):
-    """Turns on the frame signs one after another, frame_ticks ticks each, in a loop that
-    starts when the switch turns on and stops at the end of a loop once it is off.
-    Returns the part that drives each frame."""
-    n, d = len(frames), frame_ticks
-    assert n >= 2 and d >= 1
-    parts = []
-
-    def new(part):
-        parts.append(part)
-        return part
-
-    # Start pulse, d ticks long, when the switch turns on: switch AND NOT (switch d-1 ticks ago)
-    nor = new(LogicGate(next(grid), "00FF00", "nor"))
-    start = new(LogicGate(next(grid), "00FF00", "and"))
-    if d >= 2:
-        late = new(delay_timer(next(grid), d - 1))
-        connect(switch, late)
-        connect(late, nor)
-    else:
-        connect(switch, nor)
-    connect(switch, start)
-    connect(nor, start)
-
-    # Frame 0: an OR gate that takes the start pulse and the end of the loop
-    head = new(LogicGate(next(grid), "FFFF00", "or"))
-    connect(start, head)
-    stages = [head]
-
-    # Frame 1: through an AND gate with the switch, so the loop stops once it is off
-    gate = new(LogicGate(next(grid), "FF0000", "and"))
-    connect(head, gate)
-    connect(switch, gate)
-    if d >= 2:
-        stages.append(new(delay_timer(next(grid), d - 1)))
-        connect(gate, stages[-1])
-    else:
-        stages.append(gate)
-
-    # Frames 2..n-1: a Timer each
-    for _ in range(2, n):
-        stages.append(new(delay_timer(next(grid), d)))
-        connect(stages[-2], stages[-1])
-
-    # Back to frame 0: d ticks counting the OR gate's own tick
-    if d >= 2:
-        back = new(delay_timer(next(grid), d - 1))
-        connect(stages[-1], back)
-        connect(back, head)
-    else:
-        connect(stages[-1], head)
-
-    for stage, frame in zip(stages, frames):
-        connect(stage, frame)
-    b.bp.add(parts)
-    b.loops.append((label, stages, d, switch))
-    return stages
+    def animation(self, frames, x, z, frame_ticks, switch, label, logic_x, logic_width=6):
+        """Frames on Small signs in one spot, played by sm.sign_animation, with the logic on
+        the ground behind them and `switch` wired to its enable input."""
+        anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False,
+                              logic_pos=(logic_x, LOGIC_Y, 0), logic_width=logic_width)
+        connect(switch, anim.enable)
+        self.signs += [s for frame in anim.frames for s in frame]
+        self.loops.append((label, anim.stages, frame_ticks, switch))
+        return anim
 
 
 # ---------------------------------------------------------------------------
@@ -254,16 +191,6 @@ def video_frames(count=16, width=24, height=12):
     return frames
 
 
-# The character grid: the figure space (blank) and 9 characters of the same width, from light
-# to dark, picked to spread evenly by how much ink each has in Noto Sans
-GRID_RAMP = "\u2007~¬÷×¤7398"
-FIGURE_SPACE = GRID_RAMP[0]
-CELL_ASPECT = 2.49  # a grid cell is 1.41 em tall and 0.572 em wide (measured with the ruler)
-# Measured with the ruler, in blocks (0.25 m): width of a grid cell and height of a line
-CELL_BLOCKS = {"small": 0.261, "normal": 0.420}
-LINE_BLOCKS = {"small": 0.651, "normal": 1.052}
-
-
 def sphere_cells(rows, light):
     """A sphere seen from the front on the character grid, as wide as it is tall: for each
     cell, None outside the sphere, else (brightness 0-1, angle around the center)."""
@@ -298,25 +225,12 @@ def grid_text(cells, keep=lambda cell: True):
                      for row in cells)
 
 
-def measured_cells(text):
-    """Width the game centers a grid text on: its widest line counting drawn characters only
-    (blanks count as zero width, wherever they are)."""
-    return max(sum(1 for c in line if not c.isspace()) for line in text.split("\n"))
-
-
-def with_full_line(text, cols, char="~"):
-    """Adds a full line of `char` under the picture (and an empty line above it, to keep it
-    vertically centered). Every layer that gets the same line is measured `cols` cells
-    wide, so all of them are centered on their sign and line up."""
-    return "\n" + text + "\n" + char * cols
-
-
 def slice_layers(cells, colors):
     """One text per color: the cells whose angle falls in that color's slice."""
     n = len(colors)
     def slice_of(cell):
         return int((cell[1] + math.pi) / (2 * math.pi) * n) % n
-    return [(with_full_line(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), len(cells[0])), color)
+    return [(with_full_line(grid_text(cells, lambda cell, k=k: slice_of(cell) == k)), color)
             for k, color in enumerate(colors)]
 
 
@@ -405,28 +319,25 @@ def animation_blueprint():
     # 1. Ball: background always on + one sign per frame, all in one spot
     background, frames = ball_frames()
     b.stack(0, SIGN_Z, [(background, ORANGE)])
-    frame_signs = b.stack(0, SIGN_Z, [(text, ORANGE) for text in frames])
     b.label(1.5, "Ball (switch)")
-    frame_loop(b, frame_signs, 3, switch_next_to_label(1.5), cells(-2), "Ball, 3 ticks")
+    b.animation(frames, 0, SIGN_Z, 3, switch_next_to_label(1.5), "Ball, 3 ticks", logic_x=-2)
 
     # 2. Speed: counters 0-9 at 1, 2, 4 and 8 ticks per frame, one switch for all
     speed_switch = switch_next_to_label(30)
     for i, ticks in enumerate((1, 2, 4, 8)):
         x = 21 + i * 6
-        counter = b.stack(x, SIGN_Z, [(str(n), ORANGE) for n in range(10)])
         b.sign(MediumDigitalSign, (x - 1, 0, 3), f"{ticks} tick" + ("s" if ticks > 1 else ""))
-        frame_loop(b, counter, ticks, speed_switch, cells(x - 1, 5), f"Speed, {ticks} ticks")
+        b.animation([str(n) for n in range(10)], x, SIGN_Z, ticks, speed_switch, f"Speed, {ticks} ticks",
+                    logic_x=x - 1, logic_width=5)
     b.label(30, "Speed (switch)")
 
     # 3. Video: a sphere with a turning light
-    video = b.stack(56, SIGN_Z + 2, [(text, ORANGE) for text in video_frames()])
     b.label(57.5, "Video (switch)")
-    frame_loop(b, video, 4, switch_next_to_label(57.5), cells(52), "Video, 4 ticks")
+    b.animation(video_frames(), 56, SIGN_Z + 2, 4, switch_next_to_label(57.5), "Video, 4 ticks", logic_x=52)
 
     # 4. Grid video: the same video on the character grid
-    grid_video = b.stack(78, SIGN_Z + 2, [(text, ORANGE) for text in grid_video_frames()])
     b.label(79.5, "Grid vid (switch)")
-    frame_loop(b, grid_video, 4, switch_next_to_label(79.5), cells(74), "Grid video, 4 ticks")
+    b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks", logic_x=74)
     return b
 
 
