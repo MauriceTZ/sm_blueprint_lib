@@ -32,7 +32,8 @@ MAX_GATE_INPUTS = 250     # a logic gate takes up to 255 inputs
 class SignAnimation:
     """What sign_animation() built."""
     frames: list                 # for each frame, its signs (one per layer)
-    stages: list                 # the part that turns each frame on
+    stages: list                 # the part that turns each frame on, in order (2 frames of 1
+                                 # tick in a loop take 4: both frames, twice)
     enable: LogicGate            # on: plays; off: stops at the end of the loop
     switch: Switch | None        # wired to `enable`, if one was made
     logic: list = field(default_factory=list)  # every logic part
@@ -142,6 +143,13 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         bp.add(logic + ([made_switch] if made_switch else []))
         return SignAnimation(signs, [enable], enable, made_switch, logic, d, 0, offset_blocks, [enable])
 
+    twice = loop and n * d == 2
+    if twice:
+        # The loop would be the OR gate and the AND gate wired to each other, and the game removes
+        # connections that go both ways: go through both frames twice, with the same signs
+        layered = layered * 2
+        n = 4
+
     # Start pulse, d ticks long, when enable turns on: enable AND NOT (enable d-1 ticks ago)
     nor = new(LogicGate(place(), "00FF00", "nor"))
     start = new(LogicGate(place(), "00FF00", "and"))
@@ -169,7 +177,7 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         _old_connect(back[-1] if back else stages[-1], head)
 
     keys = [tuple(layers) for layers in layered]
-    if dedupe and len(set(keys)) < n:
+    if (dedupe or twice) and len(set(keys)) < n:
         # One set of signs per distinct frame, shown by an OR gate of every stage where it is
         where = {}
         for k, key in enumerate(keys):
@@ -190,4 +198,6 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         for stage, frame_signs in zip(stages, signs):
             _old_connect(stage, frame_signs)
     bp.add(logic + ([made_switch] if made_switch else []))
+    if twice:
+        signs, drivers, n = signs[:2], drivers[:2], 2
     return SignAnimation(signs, stages, enable, made_switch, logic, d, n * d if loop else 0, offset_blocks, drivers)

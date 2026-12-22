@@ -44,8 +44,9 @@ def test_loops():
             loop = n * d
             t_on, t_off = 10, 10 + 3 * loop + 5
             end = t_off + 3 * loop + 20
-            on = timelines(bp, anim.switch, anim.stages, t_on, t_off, end)
+            on = timelines(bp, anim.switch, anim.drivers, t_on, t_off, end)
             label = f"n={n} d={d}"
+            check(len(anim.frames) == len(anim.drivers) == n, f"{label}: {len(anim.frames)} frames")
             first = next((t for t in range(end + 1) if on[0][t]), None)
             check(first is not None and first <= t_on + d + 4, f"{label}: starts at {first}")
             if first is None:
@@ -55,6 +56,22 @@ def test_loops():
             late = [t for t in range(t_off + (n + 1) * d + 4, end + 1) if any(on[k][t] for k in range(n))]
             check(not late, f"{label}: still running at tick {late[:1]} after the switch turned off")
             check(anim.loop_ticks == loop, f"{label}: loop_ticks {anim.loop_ticks}")
+
+
+def test_both_ways():
+    # The game removes connections that go both ways between two parts, so the simulator refuses
+    # them; a part wired to itself and a loop of 3 are fine
+    for loop, refused in ((1, False), (2, True), (3, False)):
+        bp = Blueprint()
+        gates = [LogicGate((k, 0, 0), "000000", "xor") for k in range(loop)]
+        for k, gate in enumerate(gates):
+            connect(gate, gates[(k + 1) % loop])
+        bp.add(gates)
+        try:
+            LogicSimulator(bp)
+            check(not refused, f"a loop of {loop} was accepted")
+        except ValueError:
+            check(refused, f"a loop of {loop} was refused")
 
 
 def test_long_frames():
@@ -333,7 +350,7 @@ def test_dedupe():
     LogicSimulator(bp)
 
 if __name__ == "__main__":
-    for test in (test_loops, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
+    for test in (test_loops, test_both_ways, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
                  test_center, test_full_line, test_ramp, test_pictures, test_black, test_video, test_dedupe):
         before = len(failures)
         test()
