@@ -111,7 +111,6 @@ SLICE_COLORS = [RED, "F06010", YELLOW, GREEN, BLUE, "8F2DD0"]  # red, orange, ye
 FLAGS = set(sys.argv[1:])
 
 SIGN_Z = 6           # height of the signs (labels go below them)
-LOGIC_Y = 3          # logic parts go behind the signs, on the ground
 
 
 # ---------------------------------------------------------------------------
@@ -147,11 +146,10 @@ class Builder:
         self.bp.add(switch)
         return switch
 
-    def animation(self, frames, x, z, frame_ticks, switch, label, logic_x, logic_width=6):
-        """Frames on Small signs in one spot, played by sm.sign_animation, with the logic on
-        the ground behind them and `switch` wired to its enable input."""
-        anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False,
-                              logic_pos=(logic_x, LOGIC_Y, 0), logic_width=logic_width)
+    def animation(self, frames, x, z, frame_ticks, switch, label):
+        """Frames on Small signs in one spot, played by sm.sign_animation (its logic is
+        glitch-welded behind them), with `switch` wired to its enable input."""
+        anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False)
         connect(switch, anim.enable)
         # Repeated frames share their signs: count each sign once
         self.signs += list({builtins.id(s): s for frame in anim.frames for s in frame}.values())
@@ -348,24 +346,23 @@ def animation_blueprint():
     background, frames = ball_frames()
     b.stack(0, SIGN_Z, [(background, ORANGE)])
     b.label(1.5, "Ball (switch)")
-    b.animation(frames, 0, SIGN_Z, 3, switch_next_to_label(1.5), "Ball, 3 ticks", logic_x=-2)
+    b.animation(frames, 0, SIGN_Z, 3, switch_next_to_label(1.5), "Ball, 3 ticks")
 
     # 2. Speed: counters 0-9 at 1, 2, 4 and 8 ticks per frame, one switch for all
     speed_switch = switch_next_to_label(30)
     for i, ticks in enumerate((1, 2, 4, 8)):
         x = 21 + i * 6
         b.sign(MediumDigitalSign, (x - 1, 0, 3), f"{ticks} tick" + ("s" if ticks > 1 else ""))
-        b.animation([str(n) for n in range(10)], x, SIGN_Z, ticks, speed_switch, f"Speed, {ticks} ticks",
-                    logic_x=x - 1, logic_width=5)
+        b.animation([str(n) for n in range(10)], x, SIGN_Z, ticks, speed_switch, f"Speed, {ticks} ticks")
     b.label(30, "Speed (switch)")
 
     # 3. Video: a sphere with a turning light
     b.label(57.5, "Video (switch)")
-    b.animation(video_frames(), 56, SIGN_Z + 2, 4, switch_next_to_label(57.5), "Video, 4 ticks", logic_x=52)
+    b.animation(video_frames(), 56, SIGN_Z + 2, 4, switch_next_to_label(57.5), "Video, 4 ticks")
 
     # 4. Grid video: the same video on the character grid
     b.label(79.5, "Grid vid (switch)")
-    b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks", logic_x=74)
+    b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks")
     return b
 
 
@@ -384,10 +381,8 @@ def video_blueprint(path, cols=40, colors=None, seconds=None, black=None):
         print(f"  colors: {', '.join(palette)}")
     # High enough that the picture, centered on its sign, stays above the label
     z = 2 + math.ceil(rows * LINE_BLOCKS[font] / 2)
-    width = max(6, math.ceil(math.sqrt(2 * len(frames))))  # logic in a square behind the picture
     b.label(1.5, "Video (switch)")
-    b.animation(frames, 0, z, ticks, b.switch_next_to_label(1.5), f"Video, {ticks} ticks",
-                logic_x=round(1.5 - width / 2), logic_width=width)
+    b.animation(frames, 0, z, ticks, b.switch_next_to_label(1.5), f"Video, {ticks} ticks")
     return b
 
 

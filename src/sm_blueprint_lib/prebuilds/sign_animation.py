@@ -11,6 +11,8 @@ turns on, a pulse `frame_ticks` long starts; when it turns off, the animation st
 of the loop (wait for that before turning it on again, or two frames will show at once).
 Repeated frames share their signs: an OR gate per distinct frame takes every Timer where it
 shows, so a held frame or a frame that comes back costs no extra signs.
+The logic is glitch-welded by default (doglitchweld): all of it in one block behind the signs,
+except `enable` and its Switch, which stay within reach next to it.
 """
 import math
 from dataclasses import dataclass, field
@@ -66,22 +68,26 @@ def _layers(frame, color):
 
 def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0, 0), frame_ticks: int = 4, *,
                    sign=SmallDigitalSign, color: str = "DF7F01", loop: bool = True, switch: bool = True,
-                   align: bool = True, center: bool = True, dedupe: bool = True,
+                   doglitchweld: bool = True, align: bool = True, center: bool = True, dedupe: bool = True,
                    logic_pos: Pos | Sequence | None = None, logic_width: int = 8) -> SignAnimation:
     """Plays `frames` on Digital Signs, `frame_ticks` ticks each (40 ticks per second).
 
     frames: a text per frame, or for each frame a list of (text, color) layers (one sign each).
+    color: the color of the texts given without one ("DF7F01", the signs' default, shows cyan).
     pos: position of the signs (all frames and layers in this one spot, default rotation).
     loop: start over after the last frame; else play once each time `enable` turns on.
-    switch: also make a Switch wired to `enable`. Anything else can be wired to it too
-        (connect(part, animation.enable)).
+    switch: also make a Switch wired to `enable`, on its left. Anything else can be wired to it
+        too (connect(part, animation.enable)).
+    doglitchweld: put the logic in one spot, as in midi_converter, with `enable` and the Switch
+        apart on its left. If not, it goes in rows of `logic_width` parts.
     align: if every text is grid text (sign_grid.GRID_CHARS and blanks), make all of them line
         up cell by cell (sign_grid.align_grid).
     center: then also move the signs (whole blocks, along x) and add leading blanks so that the
         pictures' center lands on the center of a sign at `pos` (within half a cell).
     dedupe: frames that repeat (same texts and colors) share their signs, through an OR gate
         per distinct frame (this adds 1 tick before every frame shows, the same for all).
-    logic_pos: where the logic goes (default: right behind the signs), in rows of `logic_width`.
+    logic_pos: where the logic goes, or its lowest left part if it is in rows (default: right
+        behind the signs).
     """
     pos = check_pos(pos)
     if not frames:
@@ -109,13 +115,16 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         it = iter(texts)
         layered = [[(next(it), layer_color) for _, layer_color in layers] for layers in layered]
 
-    # Logic: in rows behind the signs
-    logic_pos = check_pos(logic_pos) if logic_pos is not None else pos + (0, 1, 0)
+    # Logic: behind the signs, in one spot or in rows 2 blocks apart, as Timers are 2 tall. A
+    # single frame only takes enable, so there is nothing to weld
+    logic_pos = check_pos(logic_pos) if logic_pos is not None else sign_pos + (0, 1, 0)
+    n, d = len(layered), frame_ticks
+    weld = doglitchweld and n > 1
     count = 0
 
     def place():
         nonlocal count
-        cell = logic_pos + (count % logic_width, 0, count // logic_width)
+        cell = logic_pos + ((0, 0, 0) if weld else (count % logic_width, 0, count // logic_width * 2))
         count += 1
         return cell
 
@@ -125,8 +134,8 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         logic.append(part)
         return part
 
-    enable = new(LogicGate(place(), "FFFFFF", "or"))
-    made_switch = Switch(logic_pos + (-1, 0, 0), "222222") if switch else None
+    enable = new(LogicGate(logic_pos + (-1, 0, 0) if weld else place(), "FFFFFF", "or"))
+    made_switch = Switch(enable.pos + (-1, 0, 0), "222222") if switch else None
     if made_switch:
         _old_connect(made_switch, enable)
 
@@ -135,7 +144,6 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         bp.add(made)
         return made
 
-    n, d = len(layered), frame_ticks
     if n == 1:
         # A single frame: on while enabled
         signs = [make_signs(layered[0])]

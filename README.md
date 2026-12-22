@@ -145,6 +145,8 @@ F = sm.FIGURE_SPACE
 sm.sign_animation(bp, [[("88" + F * 2, "D02525"), (F * 2 + "88", "0A3EE2")],
                        [(F * 2 + "88", "D02525"), ("88" + F * 2, "0A3EE2")]], pos=(0, 0, 6))
 ```
+The logic is glitch-welded in one spot behind the signs, with `enable` and its switch within reach on the left; pass `doglitchweld=False` to put it in rows, one part per place.
+
 For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` has 13 levels, from blank to the densest of them; a brightness gets the character whose ink is nearest, measured from the font in `sm.GRID_INK`, so pictures keep their brightness). A cell is 2.49 times as tall as it is wide.
 ```python
 text = sm.image_to_grid("picture.png", cols=40)               # needs Pillow
