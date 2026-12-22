@@ -156,6 +156,16 @@ sm.sign_animation(bp, frames, pos=(0, 0, 12), frame_ticks=ticks)
 Black is left blank, since the text is bright on the sign's dark screen: cells darker than `black` (0-1, 0.1 by default; `black=0` draws everything but pure black) get a blank. In color pictures, the colors are picked by hue from the cells that get drawn (brightness picks the character), so a black background takes none of them, and colors that look the same are merged; black in a given list of colors is dropped.
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
 
+#### Character screen of Digital Signs
+`sign_character_screen` builds an LCD-style screen (like a 1602) out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each pixel is one sign whose text is a single dot (`"#"` by default) placed with blanks and line breaks, so all the texts line up; an XOR memory cell keeps each pixel, and writes go through a shared character decoder, like in `timer_character_screen`.
+```python
+screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 11),
+                                  text=["Hola mundo!", "LCD 1602"])
+# screen.char_input[b] and screen.index_input[b]: (NOR, OR) pairs, bit 0 first: connect each bit to both
+# a rising edge on screen.write writes the character at that index (0 = top left, row by row)
+```
+It takes one sign per pixel (40 per character), the fewest that can show any character anywhere, and 3 gates per pixel; 16x2 characters is 1280 signs and 4130 gates. `python test_sign_character_screen.py` simulates writes; `python demo_sign_lcd.py` builds a 16x2 screen with switches to write on it, and samples of other glyphs as pixels.
+
 #### Industrial Components
 ```python
 # Engines and wheels
