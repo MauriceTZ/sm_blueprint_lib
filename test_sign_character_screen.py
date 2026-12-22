@@ -209,6 +209,22 @@ def test_layout():
     check(screen.logic[0].pos == Pos(40, 3, 2) and screen.char_switches[7].pos == Pos(50, 1, 7), "logic_pos and panel_pos")
 
 
+def test_colors():
+    red, green, blue = "FF0000", "00FF00", "0000FF"
+    for color, want in ((red, [[red] * 3] * 2), ((255, 0, 0), [[red] * 3] * 2), ([red, green], [[red] * 3, [green] * 3]),
+                        ([(0, 255, 0), [red, blue, (0, 255, 0)]], [[green] * 3, [red, blue, green]])):
+        bp, screen, *_ = build(3, 2, color=color)
+        got = [[{s.color for s in screen.signs[r, c]} for c in range(3)] for r in range(2)]
+        check(got == [[{c} for c in row] for row in want], f"color={color}: {got}")
+        check(len(bp.bodies[0].childs) == len(build(3, 2)[0].bodies[0].childs), "colors take no extra parts")
+    for wrong in ([red], [red, green, blue], [[red] * 2] * 2, [[red] * 3]):
+        try:
+            build(3, 2, color=wrong)
+            check(False, f"color={wrong} was accepted")
+        except ValueError:
+            pass
+
+
 def test_initial_text():
     text = ["Hi!", "\u00e9\u00b0"]
     bp, screen, *_ = build(4, 2, text)
@@ -262,7 +278,7 @@ def test_timing():
 
 
 if __name__ == "__main__":
-    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_initial_text, test_writes, test_timing):
+    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_colors, test_initial_text, test_writes, test_timing):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")

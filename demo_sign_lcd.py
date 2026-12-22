@@ -4,10 +4,12 @@
 Run it from the repository root:
     python demo_sign_lcd.py             -> blueprints "Sign LCD styles" and "Sign LCD test"
     python demo_sign_lcd.py --styles    -> only "Sign LCD styles"
-    python demo_sign_lcd.py --screen [--cols 16] [--rows 2] [--dot "#"] [--charset all] [--spread]
+    python demo_sign_lcd.py --screen [--cols 16] [--rows 2] [--dot "#"] [--charset all] [--color Red] [--spread]
                                         -> only "Sign LCD test", of that size and pixel glyph.
                                            --charset ascii, alnum (A-Z, 0-9) or digits takes
-                                           fewer parts; --spread puts the logic one gate per
+                                           fewer parts; --color is the letters' color, a hex
+                                           one (FF8800) or a paint gun one (Red, Light_Green...),
+                                           or one per row (Red,Yellow); --spread puts the logic one gate per
                                            block behind the screen, instead of all in one block
 Each blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
@@ -29,6 +31,7 @@ to both); "write" has one. The rest of the logic is glitch-welded in one block b
 backdrop, or with --spread one gate per block, wider than the screen.
 """
 import math
+import re
 import sys
 from collections import Counter
 
@@ -55,6 +58,17 @@ def option(name, convert, default):
     if i + 1 == len(ARGS):
         sys.exit(f"{name} needs a value")
     return convert(ARGS[i + 1])
+
+
+def letter_colors(value):
+    """The colors given with --color: hex ones or names of PAINT_COLOR, split by commas."""
+    names = {name.lower(): color for name, color in vars(PAINT_COLOR).items() if not name.startswith("_")}
+    colors = [names.get(c.strip().lower(), c.strip().lstrip("#")) for c in value.split(",")]
+    wrong = [c for c in colors if not re.fullmatch("[0-9a-fA-F]{6}", c)]
+    if wrong:
+        sys.exit(f"--color: {', '.join(map(repr, wrong))} is neither a hex color (FF8800) nor one of the paint "
+                 f"gun's: {', '.join(name for name in vars(PAINT_COLOR) if not name.startswith('_'))}")
+    return colors
 
 
 def label(bp, center_x, z, text):
@@ -98,7 +112,7 @@ def styles_blueprint():
     return bp
 
 
-def screen_blueprint(ncols, nrows, dot=None, charset="all", spread=False):
+def screen_blueprint(ncols, nrows, dot=None, charset="all", colors=(ORANGE,), spread=False):
     bp = Blueprint()
     height = 9 * nrows - 1
     # High enough for the panel and its labels below, and if it spreads for the logic, which has a
@@ -109,6 +123,7 @@ def screen_blueprint(ncols, nrows, dot=None, charset="all", spread=False):
     message = MESSAGES.get(charset, MESSAGE)
     text = [message[r % len(message)][:ncols] for r in range(nrows)]
     screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), text=text, dot=dot,
+                                   color=[colors[r % len(colors)] for r in range(nrows)],
                                    charset=CHARSETS[charset], doglitchweld=not spread)
 
     # Labels under the panel's switches: Small signs, 3x2 blocks
@@ -210,7 +225,8 @@ def main():
             sys.exit(f"--charset must be one of {', '.join(CHARSETS)}")
         spread = "--spread" in FLAGS
         bp, screen, text = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2),
-                                            option("--dot", str, None), charset, spread)
+                                            option("--dot", str, None), charset,
+                                            option("--color", letter_colors, (ORANGE,)), spread)
         check_texts(screen)
         check_layout(screen, spread)
         check_writes(bp, screen, text, charset)

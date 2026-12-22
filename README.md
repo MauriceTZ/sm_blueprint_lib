@@ -170,6 +170,8 @@ sm.connect(write_signal, screen.write)                # a rising edge writes it
 ```
 The logic is glitch-welded in one block behind the screen, as `midi_converter` does with `doglitchweld`; pass `doglitchweld=False` to spread it, one gate per block. The gates to write with stay within reach on a panel below the screen, with a switch per bit and a button for `write` (`switches=False` leaves those out, not the gates). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
 
+`color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there. The signs' default, `"DF7F01"`, shows cyan letters.
+
 Pass `charset` with only the characters you need to use fewer parts. For 16x2 characters:
 
 | charset | signs per character | signs | gates |

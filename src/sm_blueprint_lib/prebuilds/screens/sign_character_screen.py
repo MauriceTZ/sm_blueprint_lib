@@ -141,6 +141,18 @@ def dot_matrix_text(pixels, width: int, height: int, dot: str = "#", pitch: str 
     return "\n".join(lines)
 
 
+def _position_colors(color, ncols, nrows):
+    """[row][column] colors, from one color for all, one per row or one per position."""
+    def single(value):  # a hex string or (r, g, b)
+        return isinstance(value, str) or (len(value) == 3 and all(isinstance(v, int) for v in value))
+    rows = [color] * nrows if single(color) else list(color)
+    rows = [[row] * ncols if single(row) else list(row) for row in rows]
+    if len(rows) != nrows or any(len(row) != ncols for row in rows):
+        raise ValueError(f"color must be one color, a list of {nrows} (one per row), or {nrows} lists of "
+                         f"{ncols} (one per position)")
+    return rows
+
+
 def _input_panel(corner, bits, switches):
     """The parts to reach in game, one per block: a column for each bit of the code, a gap, one
     for each bit of the position, a gap, and one for write; high bits on the left. A bit has, from
@@ -167,9 +179,9 @@ def _input_panel(corner, bits, switches):
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
-                          text: str | Sequence[str] = "", charset: str | None = None,
-                          doglitchweld: bool = True, switches: bool = True,
-                          sign=SmallDigitalSign, color: str = "DF7F01", dot: str | None = None,
+                          text: str | Sequence[str] = "", color: str | Sequence = "DF7F01",
+                          charset: str | None = None, doglitchweld: bool = True, switches: bool = True,
+                          sign=SmallDigitalSign, dot: str | None = None,
                           pitch: str = FIGURE_SPACE * 2, backdrop: str | None = "222222",
                           logic_pos: Pos | Sequence | None = None,
                           panel_pos: Pos | Sequence | None = None) -> SignCharacterScreen:
@@ -178,6 +190,10 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     pos: the screen is centered on a sign at pos (the signs themselves are moved left by
         whole blocks). It faces the same way as a sign placed there.
     text: what it shows when placed, one string per row (or rows separated by "\\n").
+    color: the color of the letters, "FF0000" or (255, 0, 0): one for all, a list with one per
+        row, or a list per row with one per position. It takes no extra parts, but stays with
+        the position whatever is written there. It is the paint color of the signs; their
+        default, "DF7F01", shows cyan letters (the paint gun's orange is "DF7F00").
     charset: the characters it can show, e.g. "0123456789"; None for all. A blank always can.
         The fewer characters, the fewer parts: signs per position are 40 with all of them, 35
         with ASCII, 27 with A-Z and 0-9, 10 with digits.
@@ -187,8 +203,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     switches: also put on the panel a Switch for each bit of the code and of the position, and a
         Button for write, each under its gates and wired to them. Other parts can be wired to
         the same gates; leave the switches off then.
-    sign, color: the sign type and color of the pixels ("DF7F01", the signs' default, shows
-        the text cyan).
+    sign: the sign type of the pixels.
     dot, pitch: the glyph drawn as a pixel ("#", or "8" where signs draw several pixels), and
         the blanks from one column to the next. Two figure spaces (1.14 em) make pixels a bit
         taller than wide, like on a real 1602 LCD; a line, and so a row of pixels, is 1.42 em
@@ -243,7 +258,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     # A part at y fills the block at y - 1 (its default rotation) and a block at y fills y: the
     # signs are at pos.y - 1, the backdrop and the panel at pos.y and the logic from pos.y + 1
     bits = get_bits_required(count)
-    box = sign(sign_pos, color, "")._box
+    colors = _position_colors(color, ncols, nrows)
+    box = sign(sign_pos, colors[0][0], "")._box
     first_x, center_z = sign_pos.x + box.x / 2 + lead * em_blocks, sign_pos.z + box.y / 2
     last_x, half_height = first_x + (width - 1) * pitch_em * em_blocks, height * line_blocks / 2
     margin = _DOT_EM / 2 * em_blocks + 1
@@ -327,7 +343,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             x, y = (n % 5, n // 5) if several else _pixels(stroke)[0]
             cell = gate((corner_x + x, 0, top_z - y), "0000FF", "xor", lit)
             turn_off = gate((corner_x + x, 1, top_z - y), "000000", "and")
-            shows = sign(sign_pos, color, texts[k * len(strokes) + n])
+            shows = sign(sign_pos, colors[r][c], texts[k * len(strokes) + n])
             shows.controller.active = lit
             _old_connect(cell, [cell, shows])
             _old_connect([chosen, picks[n]], turn_off)
