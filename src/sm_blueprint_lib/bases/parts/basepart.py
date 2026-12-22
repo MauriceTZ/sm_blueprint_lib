@@ -17,7 +17,7 @@ class BasePart:
     color: str
     joints: Optional[list[ID]] = field(kw_only=True, default=None)
     xaxis: int = field(kw_only=True, default=AXIS.DEFAULT_XAXIS)
-    zaxis: int = field(kw_only=True, default=AXIS.DEFAULT_XAXIS)
+    zaxis: int = field(kw_only=True, default=AXIS.DEFAULT_ZAXIS)
 
     def __post_init__(self):
         # if pos given as {"x": ..., "y": ..., "z": ...} or (x, y, z) then convert to Pos class
