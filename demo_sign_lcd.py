@@ -1,11 +1,13 @@
 """Test blueprints for sm.sign_character_screen: the 5x8 characters of lcd_font.ttf (the font of
-1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs, one sign per pixel.
+1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs.
 
 Run it from the repository root:
     python demo_sign_lcd.py             -> blueprints "Sign LCD styles" and "Sign LCD test"
     python demo_sign_lcd.py --styles    -> only "Sign LCD styles"
-    python demo_sign_lcd.py --screen [--cols 16] [--rows 2] [--dot "#"]
-                                        -> only "Sign LCD test", of that size and pixel glyph
+    python demo_sign_lcd.py --screen [--cols 16] [--rows 2] [--dot "#"] [--charset all]
+                                        -> only "Sign LCD test", of that size and pixel glyph.
+                                           --charset ascii, alnum (A-Z, 0-9) or digits takes
+                                           fewer parts
 Each blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
 
@@ -20,7 +22,8 @@ columns (if one is off, the signs don't line up), and which glyph looks most lik
 To write a character: set its code on the 8 "char" switches (high bit on the left: "A" is 65,
 01000001, so the 2nd and the last on), its position on the 5 "index" switches (0-15 the top
 row, 16-31 the bottom one, high bit on the left), then press the "write" button. Behind the
-black backdrop, the memory cells (blue gates) show the same picture, one block per pixel.
+black backdrop, the memory cells (blue gates) show the same picture, one block per pixel. The character
+being written flickers for 4 ticks before its new shape.
 """
 import math
 import sys
@@ -33,6 +36,10 @@ FLAGS = {arg for arg in ARGS if arg.startswith("--")}
 ORANGE = "DF7F01"  # the signs' default color: shows the text cyan
 STYLES = [("#", "#"), ("8", "8"), ("$", "$"), ("\u2022", "U+2022 \u2022"), ("\u25a0", "U+25A0 box")]
 SAMPLE = ["Hola!", "25\u00b0C"]
+CHARSETS = {"all": None, "ascii": "".join(map(chr, range(33, 127))),
+            "alnum": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "digits": "0123456789"}
+MESSAGES = {"ascii": ["Hola mundo! 1602", "Carteles LCD :-)"], "alnum": ["HOLA MUNDO 1602", "CARTELES LCD"],
+            "digits": ["0123456789 1602", "31415926535"]}
 MESSAGE = ["Hola mundo! 1602", "Carteles LCD \u00e1\u00f1\u00b0"]
 
 
@@ -76,7 +83,7 @@ def styles_blueprint():
         center = i * 22  # where a sign would be, for the sample to be centered on it
         for x, y in lit_pixels(SAMPLE, ncols):
             bp.add(SmallDigitalSign((center - round(span / 2), 0, z), ORANGE,
-                                    dot_matrix_text(x, y, width, height, dot, pitch)))
+                                    dot_matrix_text([(x, y)], width, height, dot, pitch)))
             signs += 1
         label(bp, center + 1.5, 0, name)
     # One dark block behind all the samples (a Small sign's center is 1.5 blocks right, 1 up)
@@ -89,13 +96,15 @@ def styles_blueprint():
     return bp
 
 
-def screen_blueprint(ncols, nrows, dot):
+def screen_blueprint(ncols, nrows, dot=None, charset="all"):
     bp = Blueprint()
     height = 9 * nrows - 1
     # High enough for the logic behind (one block per pixel row) and for the panel below
     z = max(height // 2, math.ceil(height * LINE_BLOCKS["small"] / 2) + 5)
-    text = [MESSAGE[r % len(MESSAGE)][:ncols] for r in range(nrows)]
-    screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), text=text, dot=dot)
+    message = MESSAGES.get(charset, MESSAGE)
+    text = [message[r % len(message)][:ncols] for r in range(nrows)]
+    screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), text=text, dot=dot,
+                                   charset=CHARSETS[charset])
 
     # Panel in front, below the screen: char switches, index switches, write button
     bits = len(screen.index_input)
@@ -125,13 +134,14 @@ def screen_blueprint(ncols, nrows, dot):
 
 def check_texts(screen):
     texts = [s.text for s in screen.signs.flat]
+    dots = {len(s) for s in screen.strokes}
     lines = {t.count("\n") + 1 for t in texts}
-    lengths = {len(t) for t in texts}
+    lengths = {max(map(len, t.split("\n"))) for t in texts}
     glyphs = {sum(not c.isspace() for c in t) for t in texts}
     spots = {(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}
-    assert len(lines) == len(lengths) == len(glyphs) == len(spots) == 1 and glyphs == {1}, \
+    assert len(lines) == len(lengths) == len(spots) == 1 and glyphs == dots, \
         f"pixel texts differ: lines {lines}, lengths {lengths}, glyphs {glyphs}, spots {len(spots)}"
-    print(f"  texts: every sign has 1 glyph, {lines.pop()} lines and {lengths.pop()} characters, all in one spot")
+    print(f"  texts: {len(screen.strokes)} signs per character, all in one spot, with {lines.pop()} lines of {lengths.pop()} characters")
 
 
 def check_logic_cells(bp):
@@ -144,30 +154,31 @@ def check_logic_cells(bp):
     print(f"  {len(taken)} logic parts, none sharing a block")
 
 
-def check_writes(bp, screen, char_switches, index_switches, button, text):
+def check_writes(bp, screen, char_switches, index_switches, button, text, charset="all"):
     """Writes characters with the switches and the button, then compares every pixel."""
     ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
     shown = [list(line.ljust(ncols)) for line in text]
     sim = LogicSimulator(bp)
     t = 10
     count = ncols * nrows
-    writes = [(0, "A"), (count - 1, "\u00e9"), (0, "B"), (min(5, count - 1), " "), (count // 2, "#")]
+    chars = CHARSETS[charset] or "A\u00e9B#"
+    writes = [(0, chars[0]), (count - 1, chars[1]), (0, chars[2]), (min(5, count - 1), " "), (count // 2, chars[3])]
     for index, char in writes:
         for b, switch in enumerate(char_switches):
             sim.set_input(switch, bool(ord(char) >> b & 1), t)
         for b, switch in enumerate(index_switches):
             sim.set_input(switch, bool(index >> b & 1), t)
-        sim.press(button, t + 1, 2)
+        sim.press(button, t, 2)
         shown[index // ncols][index % ncols] = char
-        t += 6
+        t += 7
     sim.run(until=t + 20)
     wrong = 0
     for r in range(nrows):
         for c in range(ncols):
             rows = lcd_glyph(shown[r][c])
-            for y in range(8):
-                for x in range(5):
-                    wrong += sim.out[screen.cells[r, c, y, x].controller.id] != bool(rows[y] >> (4 - x) & 1)
+            on = {p for cell, stroke in zip(screen.cells[r, c], screen.strokes)
+                  if sim.out[cell.controller.id] for p in stroke}
+            wrong += len(on ^ {(x, y) for y in range(8) for x in range(5) if rows[y] >> (4 - x) & 1})
     assert wrong == 0, f"{wrong} pixels wrong after the writes"
     print(f"  {len(writes)} writes simulated (switches + button): every pixel right")
 
@@ -196,11 +207,14 @@ def main():
     if not only_screen:
         save("Sign LCD styles", styles_blueprint())
     if not only_styles:
-        built = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2), option("--dot", str, "#"))
+        charset = option("--charset", str, "all")
+        if charset not in CHARSETS:
+            sys.exit(f"--charset must be one of {', '.join(CHARSETS)}")
+        built = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2), option("--dot", str, None), charset)
         bp, screen = built[0], built[1]
         check_texts(screen)
         check_logic_cells(bp)
-        check_writes(*built)
+        check_writes(*built, charset)
         save("Sign LCD test", bp)
 
 
