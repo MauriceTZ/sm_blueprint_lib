@@ -30,39 +30,43 @@ the current folder instead.
     6. Grid art: the same sphere drawn only with characters of one width (see "Character
        grid" below), 39x16, so every column lines up.
     7. Color grid: a sphere split into 6 colored slices, one sign per color in one spot, on
-       the same grid. Every layer has the same first line, "~" at the first and the last
-       column, so that all of them are centered on the full width (see "Centering" below).
-    8. Anchors: is there an invisible character that counts as text when the game centers a
-       sign? Each sign is a candidate character, 10 figure spaces and an "8". If the
-       character counts, the "8" lands where the right "8" of the reference sign ("8" + 10
-       figure spaces + "8") lands, at the same size; if it is skipped like a space, the "8"
-       lands much further right and is bigger (only its own width gets measured, so it gets
-       the normal font). Its code is on the sign below.
+       the same grid. Every layer ends with the same full line of 39 "~", so each of them
+       is measured 39 cells wide and the sphere is centered on its sign (see "Centering").
+    8. Ruler: rows and columns of 1-block concrete blocks next to a sign in the small font
+       (9 lines of 40 "8") and one in the normal font (5 lines of "8888"), to measure how
+       many blocks a grid cell and a line take.
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):
     1. Ball: a ball bouncing, 24 frames of 3 ticks, over a background sign that is always on.
        Every frame has the background's walls and floor, so all frames line up the same way.
     2. Speed: counters 0-9 that change every 1, 2, 4 and 8 ticks (40, 20, 10 and 5 frames per
-       second), to see which speeds the signs keep up with.
+       second). Recorded at 60 fps, all four show their 10 digits always in order, at 39.7,
+       20.0, 10.1 and 5.1 changes per second, with no skipped, doubled or blank frame: signs
+       follow their input every tick.
     3. Video: a sphere lit by a light that turns around it, 16 frames of 4 ticks, 24x12
        characters. Its last line is spaces and a dot, meant to place every frame the same
        way; it doesn't, because leading spaces don't count for centering (see "Centering"),
        so the frames jump sideways. Kept to compare with the grid video.
     4. Grid video: the same video on the character grid, 29x12, 16 frames of 4 ticks.
 
-Seen in game: texts overlay, later signs on top; frames switch cleanly (one frame on at a time,
-nothing blank or doubled in recordings at 30 fps).
+Seen in game: texts overlay; where identical glyphs of different signs overlap, one of them
+covers the others, but which one isn't predictable (the second sign in "Same text", the first
+in "Color grid"). Frames switch cleanly: one frame on at a time, nothing blank or doubled.
 
-Centering (measured in game): a text is centered on the width of its widest line *without*
-its leading and trailing spaces, and every line is then drawn from that left edge, leading
-spaces included. Empty lines do count for the height. So text that should line up across
-several signs needs the same widest line in each of them, e.g. an identical line with a
-visible character at its first and last column.
+Centering (measured in game): a text is centered on its widest line, but each line is
+measured without its blank characters, wherever they are (leading, trailing or in between,
+they count as zero width). Every line is then drawn from that left edge with its blanks at
+full width. Empty lines do count for the height. The font size, instead, is chosen from the
+full width. So a picture with blanks lands (full width - measured width) / 2 to the right of
+the sign's center, and signs that must line up need the same measured width. No invisible
+character counts: U+200B and U+FEFF are invisible but have no width, U+2060 is invisible but
+is skipped like a space, U+200C, U+200D and U+034F show marks, and U+180E, U+2800 and U+3164
+show boxes. A picture is centered on its sign only if one of its lines is fully drawn.
 
 Character grid (measured in game): the font is proportional, with the widths of Noto Sans /
-Open Sans, but
-the digits, "+", "=" and the figure space U+2007 measured exactly the same width, 0.572 em. In
+Open Sans, but the digits, "+", "=" and the figure space U+2007 measured exactly the same
+width, 0.572 em. In
 those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
 so text made only of these characters is a true grid. A line is 1.39 em tall, so a grid cell
 is 2.43 times as tall as it is wide.
@@ -288,12 +292,17 @@ def grid_text(cells, keep=lambda cell: True):
                      for row in cells)
 
 
-def anchored(text, cols):
-    """Adds a first line with "~" at the first and the last column (and an empty last line,
-    to keep the picture vertically centered). The game centers a text on its widest line
-    without leading and trailing spaces, so layers that share this line all get the full
-    width and line up, whatever each of them draws."""
-    return "~" + FIGURE_SPACE * (cols - 2) + "~\n" + text + "\n"
+def measured_cells(text):
+    """Width the game centers a grid text on: its widest line counting drawn characters only
+    (blanks count as zero width, wherever they are)."""
+    return max(sum(1 for c in line if not c.isspace()) for line in text.split("\n"))
+
+
+def with_full_line(text, cols, char="~"):
+    """Adds a full line of `char` under the picture (and an empty line above it, to keep it
+    vertically centered). Every layer that gets the same line is measured `cols` cells
+    wide, so all of them are centered on their sign and line up."""
+    return "\n" + text + "\n" + char * cols
 
 
 def slice_layers(cells, colors):
@@ -301,14 +310,8 @@ def slice_layers(cells, colors):
     n = len(colors)
     def slice_of(cell):
         return int((cell[1] + math.pi) / (2 * math.pi) * n) % n
-    return [(anchored(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), len(cells[0])), color)
+    return [(with_full_line(grid_text(cells, lambda cell, k=k: slice_of(cell) == k), len(cells[0])), color)
             for k, color in enumerate(colors)]
-
-
-# Candidates for an invisible anchor: characters that draw nothing but may count as text
-ANCHOR_CANDIDATES = [("8 (ref)", "8"), ("0020", " "), ("2007", "\u2007"), ("200B", "\u200b"),
-                     ("200C", "\u200c"), ("200D", "\u200d"), ("2060", "\u2060"), ("FEFF", "\ufeff"),
-                     ("034F", "\u034f"), ("180E", "\u180e"), ("2800", "\u2800"), ("3164", "\u3164")]
 
 
 def grid_video_frames(count=16, rows=12):
@@ -366,16 +369,21 @@ def layers_blueprint():
     b.stack(96, SIGN_Z + 4, [(grid_text(sphere_cells(16, light)), ORANGE)])
     b.label(97.5, "Grid art 39x16")
 
-    # 7. Color grid: one sign per colored slice, in one spot, all with the same anchor line
-    b.stack(116, SIGN_Z + 4, slice_layers(sphere_cells(16, light), SLICE_COLORS))
+    # 7. Color grid: one sign per colored slice, in one spot, all with the same full line
+    layers = slice_layers(sphere_cells(16, light), SLICE_COLORS)
+    assert all(measured_cells(text) == 39 for text, _ in layers)  # every layer measured full width
+    b.stack(116, SIGN_Z + 4, layers)
     b.label(117.5, "Color grid")
 
-    # 8. Anchors: candidate + 10 figure spaces + "8", one sign each, code on a sign below
-    for i, (code, char) in enumerate(ANCHOR_CANDIDATES):
-        x, z = 136 + (i % 4) * 9, 15 - (i // 4) * 5
-        b.stack(x, z, [(char + FIGURE_SPACE * 10 + "8", ORANGE)])
-        b.sign(MediumDigitalSign, (x - 1, 0, z - 2), code)
-    b.label(150, "Anchors")
+    # 8. Ruler: 1-block blocks along and beside a small-font and a normal-font sign
+    for x, text, label in ((146, "\n".join(["8" * 40] * 9), "Ruler: small"),
+                           (170, "\n".join(["8888"] * 5), "Ruler: normal")):
+        b.stack(x, SIGN_Z + 4, [(text, ORANGE)])
+        for i in range(-8, 12):  # a row under the text, centered on the sign
+            b.bp.add(ConcreteBlock1((x + i, 0, SIGN_Z - 1), "222222" if i % 2 else "EEEEEE", (1, 1, 1)))
+        for j in range(12):      # a column on the left, from the ground up
+            b.bp.add(ConcreteBlock1((x - 10, 0, SIGN_Z - 1 + j), "222222" if j % 2 else "EEEEEE", (1, 1, 1)))
+        b.label(x + 1.5, label)
     return b
 
 
@@ -423,7 +431,7 @@ def check_inputs(b):
     """No sign has more than one input, and every frame has exactly one."""
     inputs = Counter()
     for part in b.bp.bodies[0].childs:
-        for target in getattr(part.controller, "controllers", None) or []:
+        for target in getattr(getattr(part, "controller", None), "controllers", None) or []:
             inputs[target.id] += 1
     crowded = [s.text for s in b.signs if inputs[s.controller.id] > 1]
     assert not crowded, f"signs with more than one input: {crowded[:3]}"
