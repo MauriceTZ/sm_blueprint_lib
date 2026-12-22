@@ -18,5 +18,6 @@ from .bases import *
 from .blocks import *
 from .simulator import *
 from .luadata import *
+from .sign_grid import *
 
 from .preview import *
