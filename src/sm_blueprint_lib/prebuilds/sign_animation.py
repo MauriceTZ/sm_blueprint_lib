@@ -1,0 +1,193 @@
+"""Animations with Digital Signs: one sign per frame, all in one spot, turned on one after
+another by a loop of delays.
+
+Seen in game: signs in the same spot draw all their texts, and a sign with a logic input shows
+its text only while the input is on, following it every tick (up to 40 frames per second, with
+nothing blank or doubled between frames). Each sign here gets exactly one input, like a Timer.
+
+The loop: an OR gate (frame 0) takes the start pulse and the end of the loop, an AND gate with
+`enable` lets the pulse go on to frame 1, and a Timer per frame passes it along. When `enable`
+turns on, a pulse `frame_ticks` long starts; when it turns off, the animation stops at the end
+of the loop (wait for that before turning it on again, or two frames will show at once).
+Repeated frames share their signs: an OR gate per distinct frame takes every Timer where it
+shows, so a held frame or a frame that comes back costs no extra signs.
+"""
+import math
+from dataclasses import dataclass, field
+from typing import Sequence
+
+from ..blueprint import Blueprint
+from ..parts import LogicGate, Timer, Switch, SmallDigitalSign
+from ..pos import *
+from ..sign_grid import (FIGURE_SPACE, CELL_BLOCKS, is_grid_text, align_grid, grid_font)
+from ..utils import _old_connect
+
+__all__ = ["SignAnimation", "sign_animation", "delay_timers"]
+
+MAX_TIMER_TICKS = 60 * 40  # a Timer delays at most 59 s 39 ticks + 1 tick
+MAX_GATE_INPUTS = 250     # a logic gate takes up to 255 inputs
+
+
+@dataclass
+class SignAnimation:
+    """What sign_animation() built."""
+    frames: list                 # for each frame, its signs (one per layer)
+    stages: list                 # the part that turns each frame on
+    enable: LogicGate            # on: plays; off: stops at the end of the loop
+    switch: Switch | None        # wired to `enable`, if one was made
+    logic: list = field(default_factory=list)  # every logic part
+    frame_ticks: int = 1
+    loop_ticks: int = 0          # ticks per loop (0 if it doesn't loop)
+    offset_blocks: float = 0.0   # where the pictures' center lands, right of the center of a sign at pos
+    drivers: list = field(default_factory=list)  # the part whose output shows each frame
+
+
+def delay_timers(src, ticks: int, place) -> list:
+    """Timers in a row that delay `src` by `ticks` ticks in total; `place()` gives each one's
+    position. Returns the Timers (the last one is the delayed output); none for 0 ticks."""
+    timers = []
+    while ticks > 0:
+        step = min(ticks, MAX_TIMER_TICKS)
+        seconds, rest = divmod(step - 1, 40)
+        timer = Timer(place(), "0000FF", (seconds, rest))
+        _old_connect(timers[-1] if timers else src, timer)
+        timers.append(timer)
+        ticks -= step
+    return timers
+
+
+def _layers(frame, color):
+    """A frame as [(text, color)]: a text alone uses the default color."""
+    if isinstance(frame, str):
+        return [(frame, color)]
+    return [(text, layer_color) for text, layer_color in frame]
+
+
+def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0, 0), frame_ticks: int = 4, *,
+                   sign=SmallDigitalSign, color: str = "DF7F01", loop: bool = True, switch: bool = True,
+                   align: bool = True, center: bool = True, dedupe: bool = True,
+                   logic_pos: Pos | Sequence | None = None, logic_width: int = 8) -> SignAnimation:
+    """Plays `frames` on Digital Signs, `frame_ticks` ticks each (40 ticks per second).
+
+    frames: a text per frame, or for each frame a list of (text, color) layers (one sign each).
+    pos: position of the signs (all frames and layers in this one spot, default rotation).
+    loop: start over after the last frame; else play once each time `enable` turns on.
+    switch: also make a Switch wired to `enable`. Anything else can be wired to it too
+        (connect(part, animation.enable)).
+    align: if every text is grid text (sign_grid.GRID_CHARS and blanks), make all of them line
+        up cell by cell (sign_grid.align_grid).
+    center: then also move the signs (whole blocks, along x) and add leading blanks so that the
+        pictures' center lands on the center of a sign at `pos` (within half a cell).
+    dedupe: frames that repeat (same texts and colors) share their signs, through an OR gate
+        per distinct frame (this adds 1 tick before every frame shows, the same for all).
+    logic_pos: where the logic goes (default: right behind the signs), in rows of `logic_width`.
+    """
+    pos = check_pos(pos)
+    if not frames:
+        raise ValueError("no frames")
+    if frame_ticks < 1:
+        raise ValueError(f"frame_ticks must be at least 1, got {frame_ticks}")
+    layered = [_layers(frame, color) for frame in frames]
+    texts = [text for layers in layered for text, _ in layers]
+
+    offset_blocks = 0.0
+    sign_pos = pos
+    if align and all(is_grid_text(t) for t in texts):
+        texts, offset_cells = align_grid(texts)
+        font = grid_font(texts[0], sign)
+        offset_blocks = offset_cells * CELL_BLOCKS[font]
+        if center and offset_blocks > 0:
+            # Move the signs left by whole blocks, then push the pictures right by whole cells
+            blocks = math.ceil(offset_blocks - 1e-9)
+            cells = round((blocks - offset_blocks) / CELL_BLOCKS[font])
+            texts = ["\n".join(FIGURE_SPACE * cells + line for line in t.split("\n")) for t in texts]
+            if grid_font(texts[0], sign) != font:
+                raise ValueError("centering changed the font size; make the pictures a bit wider or use center=False")
+            offset_blocks += cells * CELL_BLOCKS[font] - blocks
+            sign_pos = pos + (-blocks, 0, 0)
+        it = iter(texts)
+        layered = [[(next(it), layer_color) for _, layer_color in layers] for layers in layered]
+
+    # Logic: in rows behind the signs
+    logic_pos = check_pos(logic_pos) if logic_pos is not None else pos + (0, 1, 0)
+    count = 0
+
+    def place():
+        nonlocal count
+        cell = logic_pos + (count % logic_width, 0, count // logic_width)
+        count += 1
+        return cell
+
+    logic = []
+
+    def new(part):
+        logic.append(part)
+        return part
+
+    enable = new(LogicGate(place(), "FFFFFF", "or"))
+    made_switch = Switch(logic_pos + (-1, 0, 0), "222222") if switch else None
+    if made_switch:
+        _old_connect(made_switch, enable)
+
+    def make_signs(layers):
+        made = [sign(sign_pos, layer_color, text) for text, layer_color in layers]
+        bp.add(made)
+        return made
+
+    n, d = len(layered), frame_ticks
+    if n == 1:
+        # A single frame: on while enabled
+        signs = [make_signs(layered[0])]
+        _old_connect(enable, signs[0])
+        bp.add(logic + ([made_switch] if made_switch else []))
+        return SignAnimation(signs, [enable], enable, made_switch, logic, d, 0, offset_blocks, [enable])
+
+    # Start pulse, d ticks long, when enable turns on: enable AND NOT (enable d-1 ticks ago)
+    nor = new(LogicGate(place(), "00FF00", "nor"))
+    start = new(LogicGate(place(), "00FF00", "and"))
+    late = [new(t) for t in delay_timers(enable, d - 1, place)]
+    _old_connect(late[-1] if late else enable, nor)
+    _old_connect(enable, start)
+    _old_connect(nor, start)
+
+    # Frame 0: an OR gate that takes the start pulse and the end of the loop
+    head = new(LogicGate(place(), "FFFF00", "or"))
+    _old_connect(start, head)
+    stages = [head]
+    # Frame 1: through an AND gate with enable, so the loop stops once it is off
+    gate = new(LogicGate(place(), "FF0000", "and"))
+    _old_connect(head, gate)
+    _old_connect(enable, gate)
+    timers = [new(t) for t in delay_timers(gate, d - 1, place)]
+    stages.append(timers[-1] if timers else gate)
+    # Frames 2..n-1: Timers
+    for _ in range(2, n):
+        stages.append([new(t) for t in delay_timers(stages[-1], d, place)][-1])
+    # Back to frame 0: d ticks counting the OR gate's own tick
+    if loop:
+        back = [new(t) for t in delay_timers(stages[-1], d - 1, place)]
+        _old_connect(back[-1] if back else stages[-1], head)
+
+    keys = [tuple(layers) for layers in layered]
+    if dedupe and len(set(keys)) < n:
+        # One set of signs per distinct frame, shown by an OR gate of every stage where it is
+        where = {}
+        for k, key in enumerate(keys):
+            where.setdefault(key, []).append(k)
+        signs, drivers = [None] * n, [None] * n
+        for key, ks in where.items():
+            for i in range(0, len(ks), MAX_GATE_INPUTS):
+                group = ks[i:i + MAX_GATE_INPUTS]
+                show = new(LogicGate(place(), "FFFFFF", "or"))
+                made = make_signs(key)
+                for k in group:
+                    _old_connect(stages[k], show)
+                    signs[k], drivers[k] = made, show
+                _old_connect(show, made)
+    else:
+        signs = [make_signs(layers) for layers in layered]
+        drivers = stages
+        for stage, frame_signs in zip(stages, signs):
+            _old_connect(stage, frame_signs)
+    bp.add(logic + ([made_switch] if made_switch else []))
+    return SignAnimation(signs, stages, enable, made_switch, logic, d, n * d if loop else 0, offset_blocks, drivers)
