@@ -42,8 +42,8 @@ the current folder instead.
        many blocks a grid cell and a line take. Measured: a cell is 0.261 block in the small
        font and 0.420 in the normal one, a line 0.651 and 1.052 blocks (the small font is
        0.62 of the normal one); both texts are centered on their sign.
-    9. Widths: ramp: the same lines for the 12 characters of GRID_RAMP. "$" (new in the ramp)
-       has only been measured in the font: if every right "|" lines up, all are one cell wide.
+    9. Widths: ramp: the same lines for the 12 characters of GRID_RAMP. In game every right "|"
+       lines up: all 12 are one cell wide, "$" included (it had only been measured in the font).
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):

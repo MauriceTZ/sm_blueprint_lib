@@ -37,7 +37,8 @@ __all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID
 
 FIGURE_SPACE = "\u2007"       # a blank exactly one cell wide
 PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (0.27 em)
-# Characters as wide as a digit: digits, "+" and "=" measured in game, the rest from the font
+# Characters as wide as a digit: the digits and + = ~ ¬ ÷ × ¤ $ measured in game, the rest
+# (^ < > ± ¢ £ ¥) from the font
 GRID_CHARS = "0123456789+=~^<>¬±×÷$¢£¤¥"
 # How much ink each grid character has, relative to "8" (the densest), measured from the font
 # (Noto Sans; Open Sans agrees within 0.013). A blank has none.
