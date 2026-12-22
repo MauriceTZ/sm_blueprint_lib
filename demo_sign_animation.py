@@ -438,6 +438,14 @@ def check_inputs(b):
     return sum(1 for s in b.signs if inputs[s.controller.id] == 1)
 
 
+def check_rotations(b):
+    """Every part has a valid rotation: xaxis and zaxis along two different axes. A part with
+    both along the same axis can make the game place the whole creation away from the lift."""
+    bad = [(type(p).__name__, p.xaxis, p.zaxis) for p in b.bp.bodies[0].childs
+           if abs(p.xaxis) == abs(p.zaxis) or {abs(p.xaxis), abs(p.zaxis)} - {1, 2, 3}]
+    assert not bad, f"parts with an invalid rotation (xaxis, zaxis): {bad[:3]}"
+
+
 def check_loops(b):
     """Simulates every loop: once started, exactly one frame is on at each tick, in order,
     frame_ticks ticks each; after the switch turns off, everything goes off."""
@@ -508,6 +516,7 @@ def main():
     for b in builders:
         parts = len(b.bp.bodies[0].childs)
         driven = check_inputs(b)
+        check_rotations(b)
         longest = max(len(s.text) for s in b.signs)
         print(f"{b.name}: {parts} parts, {len(b.signs)} signs ({driven} driven by logic), "
               f"longest text {longest} characters")
