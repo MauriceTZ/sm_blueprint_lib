@@ -19,6 +19,10 @@ What the game does with a sign's text (measured in game):
 - Every line counts for the height, empty ones included; the block is centered vertically.
 - Signs in the same spot draw all their texts. Where glyphs of different signs overlap, which
   one ends on top isn't predictable, so layers of one picture shouldn't overlap.
+
+Pictures: the text is bright on the sign's dark screen, so black is left blank. Cells darker
+than `black` (0-1, 0.1 by default) get a blank, and in color pictures black never takes one of
+the colors: they are picked from the cells that get drawn.
 """
 import math
 from bisect import bisect_right
@@ -43,6 +47,8 @@ CELL_BLOCKS = {"small": 0.261, "normal": 0.420}  # width of a grid cell
 LINE_BLOCKS = {"small": 0.651, "normal": 1.052}  # height of a line
 
 _CELL_WIDTH = {PUNCTUATION_SPACE: 0.476}  # every other grid character is 1 cell
+_BLACK = 0.1  # default brightness under which a picture's cell counts as black: left blank
+_SAME_COLOR = 64  # colors closer than this (at full brightness, 0-255 RGB) look the same on a sign
 
 
 def is_grid_text(text: str) -> bool:
@@ -117,10 +123,12 @@ def with_full_line(text: str, char: str = "~") -> str:
     return "\n" + text + "\n" + char * round(full_cells(text))
 
 
-def brightness_to_grid(values, ramp: str = GRID_RAMP) -> str:
-    """Grid text from rows of brightness values, from 0 (blank) to 1 (the densest character)."""
+def brightness_to_grid(values, ramp: str = GRID_RAMP, black: float = 0.0) -> str:
+    """Grid text from rows of brightness values, from 0 (blank) to 1 (the densest character).
+    Values under `black` get a blank, whatever the ramp."""
     top = len(ramp) - 1
-    return "\n".join("".join(ramp[max(0, min(top, round(v * top)))] for v in row) for row in values)
+    return "\n".join("".join(FIGURE_SPACE if v < black else ramp[max(0, min(top, round(v * top)))] for v in row)
+                     for row in values)
 
 
 def _pil():
@@ -143,21 +151,21 @@ def _size(img, cols, rows):
 
 
 def image_to_grid(image, cols: int, rows: int | None = None, *, ramp: str = GRID_RAMP,
-                  invert: bool = False, gamma: float = 1.0) -> str:
+                  invert: bool = False, gamma: float = 1.0, black: float = _BLACK) -> str:
     """A picture (a path or a PIL image) as grid text, `cols` cells wide. `rows` keeps the
     picture's proportions when left out. Bright pixels get dense characters; use invert=True
-    for dark drawings on a light background."""
+    for dark drawings on a light background. Cells darker than `black` (0-1) are left blank."""
     Image = _pil()
     img = _open(image).convert("L")
     cols, rows = _size(img, cols, rows)
-    return _gray_grid(img.resize((cols, rows), Image.Resampling.BOX), ramp, invert, gamma)
+    return _gray_grid(img.resize((cols, rows), Image.Resampling.BOX), ramp, invert, gamma, black)
 
 
-def _gray_grid(small, ramp, invert=False, gamma=1.0):
+def _gray_grid(small, ramp, invert=False, gamma=1.0, black=0.0):
     """Grid text from a picture already at its grid size."""
     cols, rows = small.size
     values = [(1 - p / 255 if invert else p / 255) ** gamma for p in small.convert("L").getdata()]
-    return brightness_to_grid([values[r * cols:(r + 1) * cols] for r in range(rows)], ramp)
+    return brightness_to_grid([values[r * cols:(r + 1) * cols] for r in range(rows)], ramp, black)
 
 
 def _hex(rgb):
@@ -166,35 +174,60 @@ def _hex(rgb):
     return "DF7F02" if color == "DF7F01" else color
 
 
+def _rgb(color):
+    return tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
+
+
 def _full_bright(rgb):
     top = max(rgb)
     return (255, 255, 255) if top == 0 else tuple(round(c * 255 / top) for c in rgb)
 
 
-def _palette(images, colors):
-    """Hex colors to use: the given list, or `colors` picked from the images."""
+def _color_char(pixel, ramp, black):
+    """The character of a color cell: picked by its brightest channel, blank under `black`."""
+    value = max(pixel) / 255
+    top = len(ramp) - 1
+    return FIGURE_SPACE if value < black else ramp[max(0, min(top, round(value * top)))]
+
+
+def _palette(images, colors, ramp, black):
+    """Hex colors to use: the given list, or `colors` picked from the images. Either way black
+    isn't one of them: black cells are left blank."""
     if not isinstance(colors, int):
-        return [c.lstrip("#").upper() for c in colors]
+        colors = [c.lstrip("#").upper() for c in colors]
+        return [c for c in colors if max(_rgb(c)) / 255 >= black]
+    # Picked from the cells that get drawn only, so a black background takes none of them, and
+    # at full brightness, as cells are matched: brightness is the character's job, not the color's
+    drawn = [_full_bright(p) for im in images for p in im.getdata() if not _color_char(p, ramp, black).isspace()]
+    if not drawn:
+        return []
     Image = _pil()
-    strip = Image.new("RGB", (sum(im.width for im in images), max(im.height for im in images)))
-    x = 0
-    for im in images:
-        strip.paste(im, (x, 0))
-        x += im.width
-    raw = strip.quantize(colors=colors, method=Image.Quantize.MEDIANCUT).getpalette()[:colors * 3]
-    return list(dict.fromkeys(_hex(_full_bright(tuple(raw[i:i + 3]))) for i in range(0, len(raw), 3)))
+    strip = Image.new("RGB", (len(drawn), 1))
+    strip.putdata(drawn)
+    # Pick more than needed, merge the ones that look the same, keep the most used
+    picked = strip.quantize(colors=min(256, colors * 4), method=Image.Quantize.MEDIANCUT).convert("RGB")
+    kept = []  # [cells, rgb]
+    for cells, rgb in sorted(picked.getcolors(256), reverse=True):
+        same = next((k for k in kept if sum((a - b) ** 2 for a, b in zip(rgb, k[1])) < _SAME_COLOR ** 2), None)
+        if same:
+            same[0] += cells
+        else:
+            kept.append([cells, rgb])
+    kept.sort(key=lambda k: -k[0])
+    return list(dict.fromkeys(_hex(_full_bright(rgb)) for _, rgb in kept[:colors]))
 
 
-def _layers(img, palette, ramp):
+def _layers(img, palette, ramp, black):
     """[(text, color)] for one small RGB image: each cell goes to the layer of the color nearest
     to its own (both at full brightness), and its brightness picks the character."""
-    rgb = [tuple(int(p[i:i + 2], 16) for i in (0, 2, 4)) for p in palette]
+    rgb = [_rgb(p) for p in palette]
+    if not rgb:
+        return []
     cols, rows = img.size
     pixels = list(img.getdata())
-    top = len(ramp) - 1
     grids = [[[FIGURE_SPACE] * cols for _ in range(rows)] for _ in palette]
     for n, pixel in enumerate(pixels):
-        char = ramp[max(0, min(top, round(max(pixel) / 255 * top)))]
+        char = _color_char(pixel, ramp, black)
         if char.isspace():
             continue
         bright = _full_bright(pixel)
@@ -205,16 +238,18 @@ def _layers(img, palette, ramp):
 
 
 def image_to_color_layers(image, cols: int, rows: int | None = None, *, colors=6,
-                          ramp: str = GRID_RAMP) -> list[tuple[str, str]]:
+                          ramp: str = GRID_RAMP, black: float = _BLACK) -> list[tuple[str, str]]:
     """A color picture as layers for signs in one spot: [(grid text, hex color), ...], one per
     color. `colors` is how many colors to pick from the picture, or a list of hex colors to use.
-    Each cell goes to the layer of its nearest color; its brightness picks the character. Use
-    align_grid (or sign_animation) to make the layers line up."""
+    Each cell goes to the layer of its nearest color; its brightness picks the character. Cells
+    darker than `black` (0-1, by their brightest channel) are left blank, and black is never
+    one of the colors (it is dropped from a given list). Use align_grid (or sign_animation) to
+    make the layers line up."""
     Image = _pil()
     img = _open(image).convert("RGB")
     cols, rows = _size(img, cols, rows)
     small = img.resize((cols, rows), Image.Resampling.BOX)
-    return _layers(small, _palette([small], colors), ramp)
+    return _layers(small, _palette([small], colors, ramp, black), ramp, black)
 
 
 def _picture_frames(img, cols, rows):
@@ -253,8 +288,9 @@ def _video_frames(path, cols, rows):
 
 
 def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
-                      ramp: str = GRID_RAMP, invert: bool = False, colors=None, start: float = 0.0,
-                      duration: float | None = None, max_frames: int | None = None) -> tuple[list, int]:
+                      ramp: str = GRID_RAMP, invert: bool = False, colors=None, black: float = _BLACK,
+                      start: float = 0.0, duration: float | None = None,
+                      max_frames: int | None = None) -> tuple[list, int]:
     """Frames for sign_animation from an animated picture (GIF, WebP, APNG; a path or a PIL
     image, needs Pillow) or a video (MP4, WebM, MOV...; a path, needs PyAV: pip install av).
     Many "GIFs" online are really short videos in a loop; both work the same.
@@ -265,6 +301,7 @@ def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks
     gives 2 ticks, 20 frames per second; 1 tick is the fastest a sign can change). Frames held
     longer than that repeat; sign_animation makes repeated frames share their signs.
     Frames are grid texts, or lists of color layers if `colors` is given (one palette for all).
+    Cells darker than `black` (0-1) are left blank, as in image_to_grid and image_to_color_layers.
     start, duration: the part to use, in seconds. max_frames: stop after that many frames."""
     _pil()
     from PIL import UnidentifiedImageError
@@ -288,10 +325,10 @@ def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks
         raise ValueError(f"nothing to show between {start} s and {end} s")
     used = sorted(set(picks))
     if colors is None:
-        texts = {i: _gray_grid(timeline[i][1], ramp, invert) for i in used}
+        texts = {i: _gray_grid(timeline[i][1], ramp, invert, black=black) for i in used}
     else:
-        palette = _palette([timeline[i][1] for i in used], colors)
-        texts = {i: _layers(timeline[i][1], palette, ramp) for i in used}
+        palette = _palette([timeline[i][1] for i in used], colors, ramp, black)
+        texts = {i: _layers(timeline[i][1], palette, ramp, black) for i in used}
     return [texts[i] for i in picks], frame_ticks
 
 

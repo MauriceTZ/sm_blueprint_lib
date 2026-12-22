@@ -200,6 +200,55 @@ def test_pictures():
     check(ticks == 4 and lit == [0, 4, 4, 4, 8], f"animated picture: {ticks} ticks, square at {lit}")
 
 
+def test_black():
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("  (Pillow not installed: black not checked)")
+        return
+    # Gray: a dim area (brightness 0.08) counts as black by default, black=0 draws it
+    img = Image.new("L", (40, 10), 20)
+    ImageDraw.Draw(img).rectangle((20, 0, 39, 9), fill=200)
+    grid = image_to_grid(img, 4, 1)
+    check(grid[:2] == FIGURE_SPACE * 2 and not grid[2].isspace(), f"dim gray left blank: {grid!r}")
+    check(image_to_grid(img, 4, 1, black=0)[:2] == GRID_RAMP[1] * 2, "black=0 draws dim gray")
+
+    # Color: red | dim tinted area | white, on black. 20 cells: red 0-4, dim 5-14, white 15-19
+    img = Image.new("RGB", (120, 60))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 29, 59), fill=(230, 40, 30))
+    draw.rectangle((30, 0, 89, 59), fill=(24, 14, 18))
+    draw.rectangle((90, 0, 119, 59), fill=(240, 240, 240))
+
+    def owners(layers):
+        """For each cell of the first row, the color of the layer that draws it (or None)."""
+        return [next((color for text, color in layers if not text.split("\n")[0][c].isspace()), None)
+                for c in range(20)]
+
+    for colors in (6, 2):
+        layers = image_to_color_layers(img, 20, colors=colors)
+        names = [color for _, color in layers]
+        red = next((c for c in names if c != "FFFFFF"), "")
+        check(len(names) == 2 and "FFFFFF" in names and red[:2] == "FF" and max(int(red[2:4], 16), int(red[4:], 16)) < 80,
+              f"colors={colors}: black takes no color, got {names}")
+        check(owners(layers) == [red] * 5 + [None] * 10 + ["FFFFFF"] * 5, f"colors={colors}: cells {owners(layers)}")
+    names = [color for _, color in image_to_color_layers(img, 20, colors=6, black=0)]
+    check(len(names) == 3, f"black=0 draws the dim area in its own color: {names}")
+    # Black in a given list is dropped: red then goes to white, not to a black layer
+    layers = image_to_color_layers(img, 20, colors=["000000", "FFFFFF"])
+    check([c for _, c in layers] == ["FFFFFF"] and owners(layers)[:5] == ["FFFFFF"] * 5, "black dropped from a list")
+    # Two reds that look the same make one color
+    draw.rectangle((30, 0, 89, 59), fill=(230, 60, 50))
+    check(len(image_to_color_layers(img, 20, colors=6)) == 2, "look-alike reds merged")
+    # An all-black picture has no layers, and a frame without layers still plays (as nothing)
+    check(image_to_color_layers(Image.new("RGB", (120, 60)), 20) == [], "an all-black picture has no layers")
+    bp = Blueprint()
+    layers = image_to_color_layers(img, 20)
+    anim = sign_animation(bp, [layers, [], layers], frame_ticks=2)
+    check(anim.frames[1] == [] and anim.frames[0] is anim.frames[2], "frame without layers")
+    LogicSimulator(bp)
+
+
 def test_video():
     try:
         import av
@@ -260,7 +309,7 @@ def test_dedupe():
 
 if __name__ == "__main__":
     for test in (test_loops, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
-                 test_center, test_full_line, test_pictures, test_video, test_dedupe):
+                 test_center, test_full_line, test_pictures, test_black, test_video, test_dedupe):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")

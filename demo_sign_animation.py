@@ -9,7 +9,7 @@ Run from the repository root:
     python demo_sign_animation.py               -> "Sign layers test" and "Sign animation test"
     python demo_sign_animation.py --layers      -> only "Sign layers test"
     python demo_sign_animation.py --animation   -> only "Sign animation test"
-    python demo_sign_animation.py --video clip.mp4 [--cols 40] [--colors 6] [--seconds 5]
+    python demo_sign_animation.py --video clip.mp4 [--cols 40] [--colors 6] [--seconds 5] [--black 0.1]
                                                 -> only "Sign video test", from your own GIF
                                                    or video (MP4, WebM...; needs Pillow, and
                                                    PyAV for videos: pip install pillow av)
@@ -62,8 +62,9 @@ wait for it to stop before turning it on again):
 "Sign video test" (--video): your GIF or video on the character grid, `--cols` characters wide
 (40 by default), in gray or with `--colors` colors (one sign per color in each frame), at its
 own speed: sm.animation_to_grid samples it every few ticks (2 for 25-30 fps, 1 for 60 fps).
-`--seconds` keeps only its start. It has a Switch like the others. Every frame adds a sign and a
-Timer, so a long video makes a big creation.
+`--seconds` keeps only its start. Black is left blank: `--black` is how dark counts as black
+(0-1, 0.1 by default). It has a Switch like the others. Every frame adds a sign and a Timer, so
+a long video makes a big creation.
 
 Seen in game: texts overlay; where identical glyphs of different signs overlap, one of them
 covers the others, but which one isn't predictable (the second sign in "Same text", the first
@@ -358,15 +359,19 @@ def animation_blueprint():
     return b
 
 
-def video_blueprint(path, cols=40, colors=None, seconds=None):
+def video_blueprint(path, cols=40, colors=None, seconds=None, black=None):
     """Your GIF or video on the character grid, at its own speed, with a Switch."""
     b = Builder("Sign video test")
-    frames, ticks = animation_to_grid(path, cols, colors=colors, duration=seconds)
+    frames, ticks = animation_to_grid(path, cols, colors=colors, duration=seconds,
+                                      **({} if black is None else {"black": black}))
     first = frames[0] if isinstance(frames[0], str) else frames[0][0][0]
     rows, font = len(first.split("\n")), grid_font(first, SmallDigitalSign)
     distinct = len({str(frame) for frame in frames})
     print(f"  {path}: {len(frames)} frames of {ticks} ticks ({len(frames) * ticks / 40:.2f} s), "
           f"{distinct} different, {cols}x{rows} characters, {font} font")
+    if colors:
+        palette = dict.fromkeys(color for frame in frames for _, color in frame)
+        print(f"  colors: {', '.join(palette)}")
     # High enough that the picture, centered on its sign, stays above the label
     z = 2 + math.ceil(rows * LINE_BLOCKS[font] / 2)
     width = max(6, math.ceil(math.sqrt(2 * len(frames))))  # logic in a square behind the picture
@@ -476,7 +481,7 @@ def main():
     video = option("--video", str)
     if video:
         builders.append(video_blueprint(video, option("--cols", int, 40), option("--colors", int),
-                                        option("--seconds", float)))
+                                        option("--seconds", float), option("--black", float)))
     else:
         if not only_animation:
             builders.append(layers_blueprint())
