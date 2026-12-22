@@ -20,14 +20,17 @@ What the game does with a sign's text (measured in game):
 - Signs in the same spot draw all their texts. Where glyphs of different signs overlap, which
   one ends on top isn't predictable, so layers of one picture shouldn't overlap.
 
-Pictures: the text is bright on the sign's dark screen, so black is left blank. Cells darker
-than `black` (0-1, 0.1 by default) get a blank, and in color pictures black never takes one of
-the colors: they are picked from the cells that get drawn.
+Pictures: the text is bright on the sign's dark screen, so more ink looks brighter. Each cell
+gets the ramp character whose ink is nearest its brightness (GRID_INK), so a picture keeps its
+brightness, and black is left blank. Cells darker than `black` (0-1, 0.1 by default) get a blank
+too, and in color pictures black never takes one of the colors: they are picked from the cells
+that get drawn.
 """
 import math
 from bisect import bisect_right
+from functools import lru_cache
 
-__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "CELL_EM", "LINE_EM",
+__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID_INK", "CELL_EM", "LINE_EM",
            "CELL_ASPECT", "CELL_BLOCKS", "LINE_BLOCKS", "is_grid_text", "grid_cells", "full_cells",
            "measured_cells", "center_offset_cells", "grid_font", "align_grid", "with_full_line",
            "brightness_to_grid", "image_to_grid", "image_to_color_layers", "animation_to_grid"]
@@ -36,9 +39,15 @@ FIGURE_SPACE = "\u2007"       # a blank exactly one cell wide
 PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (0.27 em)
 # Characters as wide as a digit: digits, "+" and "=" measured in game, the rest from the font
 GRID_CHARS = "0123456789+=~^<>¬±×÷$¢£¤¥"
-# From blank to the densest glyph, spread evenly by how much ink each character has. On a sign
-# the text is bright on a dark screen, so more ink looks brighter.
-GRID_RAMP = FIGURE_SPACE + "~¬÷×¤7398"
+# How much ink each grid character has, relative to "8" (the densest), measured from the font
+# (Noto Sans; Open Sans agrees within 0.013). A blank has none.
+GRID_INK = {"~": 0.226, "¬": 0.288, "÷": 0.345, "^": 0.392, "+": 0.394, "=": 0.401, ">": 0.404,
+            "<": 0.404, "×": 0.467, "1": 0.471, "¤": 0.576, "¢": 0.597, "±": 0.600, "7": 0.610,
+            "2": 0.757, "3": 0.789, "5": 0.796, "4": 0.826, "£": 0.829, "¥": 0.839, "6": 0.886,
+            "9": 0.888, "0": 0.901, "$": 0.964, "8": 1.000}
+# From blank to the densest glyph: 13 levels with distinct ink, as even as the characters allow.
+# The lightest glyph, "~", already has 23% of the ink of "8": nothing lighter is as wide.
+GRID_RAMP = FIGURE_SPACE + "~¬÷+×¤7249$8"
 CELL_EM = 0.572
 LINE_EM = 1.41
 CELL_ASPECT = 2.49
@@ -123,12 +132,37 @@ def with_full_line(text: str, char: str = "~") -> str:
     return "\n" + text + "\n" + char * round(full_cells(text))
 
 
+@lru_cache(maxsize=None)
+def _levels(ramp):
+    """(thresholds, chars): the ramp's characters from least to most ink, and the brightness
+    halfway between each one and the next. Characters stand for their ink (GRID_INK, blanks 0)
+    relative to the densest one; a ramp with characters of unknown ink is spread evenly instead,
+    in its order."""
+    chars = list(dict.fromkeys(ramp))
+    known = [0.0 if c.isspace() else GRID_INK.get(c) for c in chars]
+    if None in known or max(known) == 0:
+        inks = [k / max(1, len(chars) - 1) for k in range(len(chars))]
+    else:
+        inks = [ink / max(known) for ink in known]
+    levels = sorted(zip(inks, chars), key=lambda level: level[0])
+    return tuple((a + b) / 2 for (a, _), (b, _) in zip(levels, levels[1:])), tuple(c for _, c in levels)
+
+
+def _ramp_char(value, ramp, black):
+    """The ramp character whose ink is nearest `value` (0-1), or a blank under `black`."""
+    if value < black:
+        return FIGURE_SPACE
+    thresholds, chars = _levels(ramp)
+    return chars[bisect_right(thresholds, value)]
+
+
 def brightness_to_grid(values, ramp: str = GRID_RAMP, black: float = 0.0) -> str:
-    """Grid text from rows of brightness values, from 0 (blank) to 1 (the densest character).
-    Values under `black` get a blank, whatever the ramp."""
-    top = len(ramp) - 1
-    return "\n".join("".join(FIGURE_SPACE if v < black else ramp[max(0, min(top, round(v * top)))] for v in row)
-                     for row in values)
+    """Grid text from rows of brightness values, from 0 (black) to 1 (the densest character).
+    Each value gets the ramp character whose ink is nearest (GRID_INK), so the picture keeps
+    its brightness: with GRID_RAMP, under 0.113 (halfway to "~") is blank. A ramp with
+    characters of unknown ink is spread evenly, in its order. Values under `black` get a
+    blank, whatever the ramp."""
+    return "\n".join("".join(_ramp_char(v, ramp, black) for v in row) for row in values)
 
 
 def _pil():
@@ -185,9 +219,7 @@ def _full_bright(rgb):
 
 def _color_char(pixel, ramp, black):
     """The character of a color cell: picked by its brightest channel, blank under `black`."""
-    value = max(pixel) / 255
-    top = len(ramp) - 1
-    return FIGURE_SPACE if value < black else ramp[max(0, min(top, round(value * top)))]
+    return _ramp_char(max(pixel) / 255, ramp, black)
 
 
 def _palette(images, colors, ramp, black):

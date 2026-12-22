@@ -42,6 +42,8 @@ the current folder instead.
        many blocks a grid cell and a line take. Measured: a cell is 0.261 block in the small
        font and 0.420 in the normal one, a line 0.651 and 1.052 blocks (the small font is
        0.62 of the normal one); both texts are centered on their sign.
+    9. Widths: ramp: the same lines for the 12 characters of GRID_RAMP. "$" (new in the ramp)
+       has only been measured in the font: if every right "|" lines up, all are one cell wide.
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):
@@ -85,7 +87,9 @@ Open Sans, but the digits, "+", "=" and the figure space U+2007 measured exactly
 width, 0.572 em. In
 those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
 so text made only of these characters is a true grid. A line is 1.41 em tall, so a grid cell
-is 2.49 times as tall as it is wide (measured with the ruler, in both fonts).
+is 2.49 times as tall as it is wide (measured with the ruler, in both fonts). Pictures use
+GRID_RAMP, 13 levels from blank to "8": each brightness gets the character whose ink (GRID_INK,
+from the font) is nearest.
 
 How the frames are switched: sm.sign_animation (prebuilds/sign_animation.py) puts one sign per
 frame in one spot and turns them on one after another with a loop of delays; each sign is
@@ -236,8 +240,10 @@ def sphere_cells(rows, light):
 
 
 def grid_char(bright):
-    """The darkest character inside the sphere is the lightest glyph, never the blank."""
-    return GRID_RAMP[1 + min(len(GRID_RAMP) - 2, int(bright * (len(GRID_RAMP) - 1)))]
+    """The ramp character with the nearest ink; inside the sphere at least the lightest glyph,
+    never the blank."""
+    char = brightness_to_grid([[bright]])
+    return GRID_RAMP[1] if char.isspace() else char
 
 
 def grid_text(cells, keep=lambda cell: True):
@@ -327,6 +333,10 @@ def layers_blueprint():
         for j in range(12):      # a column on the left, from the ground up
             b.bp.add(ConcreteBlock1((x - 10, 0, SIGN_Z - 1 + j), "222222" if j % 2 else "EEEEEE", (1, 1, 1)))
         b.label(x + 1.5, label)
+
+    # 9. Widths of the ramp's characters
+    b.stack(196, SIGN_Z + 2, [(widths_text([(c, c) for c in GRID_RAMP[1:]]), ORANGE)])
+    b.label(197.5, "Widths: ramp")
     return b
 
 

@@ -200,18 +200,39 @@ def test_pictures():
     check(ticks == 4 and lit == [0, 4, 4, 4, 8], f"animated picture: {ticks} ticks, square at {lit}")
 
 
+def test_ramp():
+    # Each character stands for its ink: at its own ink a value gets that character, and in
+    # between, the nearer one
+    check(all(brightness_to_grid([[GRID_INK[c]]]) == c for c in GRID_RAMP[1:]), "each character at its own ink")
+    for a, b in zip(GRID_RAMP[1:], GRID_RAMP[2:]):
+        low, high = GRID_INK[a], GRID_INK[b]
+        got = brightness_to_grid([[low + (high - low) * 0.4, low + (high - low) * 0.6]])
+        check(got == a + b, f"between {a} and {b}: {got!r}")
+    check(brightness_to_grid([[0.0, 0.11, 0.12, 1.0]]) == FIGURE_SPACE * 2 + "~8", "blank up to halfway to ~")
+    check(len(GRID_RAMP) == 13 and GRID_RAMP[0] == FIGURE_SPACE and is_grid_text(GRID_RAMP), "13 grid levels")
+    inks = [GRID_INK[c] for c in GRID_RAMP[1:]]
+    check(inks == sorted(inks) and len(set(inks)) == len(inks), "the ramp goes from least to most ink")
+    # The order of grid characters doesn't matter; it's relative to the densest one
+    check(brightness_to_grid([[0.5, 1.0]], "8~" + FIGURE_SPACE) == "~8", "ramp order")
+    check(brightness_to_grid([[1.0, 0.58]], FIGURE_SPACE + "~÷") == "÷~", "relative to the densest character")
+    # Characters of unknown ink: spread evenly, in the order given
+    check(brightness_to_grid([[0, 0.3, 0.5, 0.75, 1]], " .:#@") == " .:#@", "unknown ink: even spacing")
+
+
 def test_black():
     try:
         from PIL import Image, ImageDraw
     except ImportError:
         print("  (Pillow not installed: black not checked)")
         return
-    # Gray: a dim area (brightness 0.08) counts as black by default, black=0 draws it
-    img = Image.new("L", (40, 10), 20)
-    ImageDraw.Draw(img).rectangle((20, 0, 39, 9), fill=200)
-    grid = image_to_grid(img, 4, 1)
-    check(grid[:2] == FIGURE_SPACE * 2 and not grid[2].isspace(), f"dim gray left blank: {grid!r}")
-    check(image_to_grid(img, 4, 1, black=0)[:2] == GRID_RAMP[1] * 2, "black=0 draws dim gray")
+    # Gray: very dim (0.08) is blank, closer to nothing than to "~"; dim (0.15) is "~" unless
+    # black is above it
+    img = Image.new("L", (60, 10), 20)
+    ImageDraw.Draw(img).rectangle((20, 0, 39, 9), fill=38)
+    ImageDraw.Draw(img).rectangle((40, 0, 59, 9), fill=200)
+    grid = image_to_grid(img, 6, 1)
+    check(grid[:4] == FIGURE_SPACE * 2 + "~~" and not grid[4].isspace(), f"dim grays: {grid!r}")
+    check(image_to_grid(img, 6, 1, black=0.2)[:4] == FIGURE_SPACE * 4, "black=0.2 leaves 0.15 blank")
 
     # Color: red | dim tinted area | white, on black. 20 cells: red 0-4, dim 5-14, white 15-19
     img = Image.new("RGB", (120, 60))
@@ -232,8 +253,12 @@ def test_black():
         check(len(names) == 2 and "FFFFFF" in names and red[:2] == "FF" and max(int(red[2:4], 16), int(red[4:], 16)) < 80,
               f"colors={colors}: black takes no color, got {names}")
         check(owners(layers) == [red] * 5 + [None] * 10 + ["FFFFFF"] * 5, f"colors={colors}: cells {owners(layers)}")
-    names = [color for _, color in image_to_color_layers(img, 20, colors=6, black=0)]
-    check(len(names) == 3, f"black=0 draws the dim area in its own color: {names}")
+    # A dim area (0.18) is drawn, in its own color, unless black is above it
+    draw.rectangle((30, 0, 89, 59), fill=(45, 26, 34))
+    names = [color for _, color in image_to_color_layers(img, 20, colors=6)]
+    check(len(names) == 3, f"the dim area is drawn in its own color: {names}")
+    names = [color for _, color in image_to_color_layers(img, 20, colors=6, black=0.2)]
+    check(len(names) == 2, f"black=0.2 leaves the dim area blank: {names}")
     # Black in a given list is dropped: red then goes to white, not to a black layer
     layers = image_to_color_layers(img, 20, colors=["000000", "FFFFFF"])
     check([c for _, c in layers] == ["FFFFFF"] and owners(layers)[:5] == ["FFFFFF"] * 5, "black dropped from a list")
@@ -309,7 +334,7 @@ def test_dedupe():
 
 if __name__ == "__main__":
     for test in (test_loops, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
-                 test_center, test_full_line, test_pictures, test_black, test_video, test_dedupe):
+                 test_center, test_full_line, test_ramp, test_pictures, test_black, test_video, test_dedupe):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")
