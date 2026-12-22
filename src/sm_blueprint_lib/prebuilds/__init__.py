@@ -12,6 +12,7 @@ from .timer_ram_cached import *  # not finished
 from .timer_ram_multiclient import *
 from .LFSR import *
 from .midi_converter import *
+from .sign_animation import *
 from .finite_state_machine import *
 from .screens.timer_character_screen import *
 from .bitwise_alu import *

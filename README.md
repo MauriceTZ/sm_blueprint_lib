@@ -132,6 +132,28 @@ sm.encode_lua_data({"text": "bye", "selected": 2})
 ```
 `python test_digital_signs.py` checks them against data saved by the game. `python demo_digital_signs.py` builds test blueprints to check them in game, and with `--inspect "name"` it prints what the game saved in the signs of a blueprint.
 
+#### Animated Digital Signs
+Signs in the same spot draw all their texts, a text with line breaks reaches far outside its sign, and a sign with a logic input follows it every tick. `sign_animation` uses that to play frames: one sign per frame, all in one spot, turned on one after another by a loop of Timers (up to 40 frames per second). Each frame can also be several signs of different colors.
+```python
+bp = sm.Blueprint()
+frames = ["0", "1", "2", "3"]
+anim = sm.sign_animation(bp, frames, pos=(0, 0, 0), frame_ticks=4)  # 4 ticks = 10 frames per second
+# anim.switch turns it on and off; anything else can drive it too: sm.connect(button, anim.enable)
+
+# Frames with layers: one sign per (text, color); layers shouldn't draw on the same cells
+F = sm.FIGURE_SPACE
+sm.sign_animation(bp, [[("88" + F * 2, "D02525"), (F * 2 + "88", "0A3EE2")],
+                       [(F * 2 + "88", "D02525"), ("88" + F * 2, "0A3EE2")]], pos=(0, 0, 6))
+```
+For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` goes from blank to the densest of them). A cell is 2.49 times as tall as it is wide.
+```python
+text = sm.image_to_grid("picture.png", cols=40)               # needs Pillow
+layers = sm.image_to_color_layers("picture.png", cols=40, colors=6)
+frames, ticks = sm.animated_image_to_grid("clip.gif", cols=40)  # frames and their speed
+sm.sign_animation(bp, frames, pos=(0, 0, 12), frame_ticks=ticks)
+```
+The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
+
 #### Industrial Components
 ```python
 # Engines and wheels
