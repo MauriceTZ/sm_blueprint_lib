@@ -28,13 +28,16 @@ the current folder instead.
        next to a line of digits) and one for glyphs. This is what a character grid needs.
     5. ASCII art: a shaded sphere, 40x20 characters, in one Small sign.
     6. Grid art: the same sphere drawn only with characters of one width (see "Character
-       grid" below), 39x16, so every column lines up.
+       grid" below), 40x16, so every column lines up.
     7. Color grid: a sphere split into 6 colored slices, one sign per color in one spot, on
-       the same grid. Every layer ends with the same full line of 39 "~", so each of them
-       is measured 39 cells wide and the sphere is centered on its sign (see "Centering").
+       the same grid. Every layer ends with the same full line of "~", so each of them is
+       measured full width and the sphere is centered on its sign (see "Centering"); seen
+       in game: it is. The line takes the color of whichever layer ends on top.
     8. Ruler: rows and columns of 1-block concrete blocks next to a sign in the small font
        (9 lines of 40 "8") and one in the normal font (5 lines of "8888"), to measure how
-       many blocks a grid cell and a line take.
+       many blocks a grid cell and a line take. Measured: a cell is 0.261 block in the small
+       font and 0.420 in the normal one, a line 0.651 and 1.052 blocks (the small font is
+       0.62 of the normal one); both texts are centered on their sign.
 
 "Sign animation test" (each has a Switch: on plays in a loop, off stops at the end of a loop;
 wait for it to stop before turning it on again):
@@ -48,7 +51,7 @@ wait for it to stop before turning it on again):
        characters. Its last line is spaces and a dot, meant to place every frame the same
        way; it doesn't, because leading spaces don't count for centering (see "Centering"),
        so the frames jump sideways. Kept to compare with the grid video.
-    4. Grid video: the same video on the character grid, 29x12, 16 frames of 4 ticks.
+    4. Grid video: the same video on the character grid, 30x12, 16 frames of 4 ticks.
 
 Seen in game: texts overlay; where identical glyphs of different signs overlap, one of them
 covers the others, but which one isn't predictable (the second sign in "Same text", the first
@@ -68,8 +71,8 @@ Character grid (measured in game): the font is proportional, with the widths of 
 Open Sans, but the digits, "+", "=" and the figure space U+2007 measured exactly the same
 width, 0.572 em. In
 those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
-so text made only of these characters is a true grid. A line is 1.39 em tall, so a grid cell
-is 2.43 times as tall as it is wide.
+so text made only of these characters is a true grid. A line is 1.41 em tall, so a grid cell
+is 2.49 times as tall as it is wide (measured with the ruler, in both fonts).
 
 How the frames are switched: one sign per frame, all in one spot. A loop of delays turns on
 one frame after another, each for the same number of ticks: an OR gate (frame 0) takes the
@@ -255,7 +258,10 @@ def video_frames(count=16, width=24, height=12):
 # to dark, picked to spread evenly by how much ink each has in Noto Sans
 GRID_RAMP = "\u2007~¬÷×¤7398"
 FIGURE_SPACE = GRID_RAMP[0]
-CELL_ASPECT = 2.43  # a grid cell is 1.39 em tall and 0.572 em wide
+CELL_ASPECT = 2.49  # a grid cell is 1.41 em tall and 0.572 em wide (measured with the ruler)
+# Measured with the ruler, in blocks (0.25 m): width of a grid cell and height of a line
+CELL_BLOCKS = {"small": 0.261, "normal": 0.420}
+LINE_BLOCKS = {"small": 0.651, "normal": 1.052}
 
 
 def sphere_cells(rows, light):
@@ -366,12 +372,13 @@ def layers_blueprint():
 
     # 6. Grid art: the same sphere on the character grid
     light = (-0.6, 0.6, 0.55)
-    b.stack(96, SIGN_Z + 4, [(grid_text(sphere_cells(16, light)), ORANGE)])
-    b.label(97.5, "Grid art 39x16")
+    cells = sphere_cells(16, light)
+    b.stack(96, SIGN_Z + 4, [(grid_text(cells), ORANGE)])
+    b.label(97.5, f"Grid art {len(cells[0])}x16")
 
     # 7. Color grid: one sign per colored slice, in one spot, all with the same full line
-    layers = slice_layers(sphere_cells(16, light), SLICE_COLORS)
-    assert all(measured_cells(text) == 39 for text, _ in layers)  # every layer measured full width
+    layers = slice_layers(cells, SLICE_COLORS)
+    assert all(measured_cells(text) == len(cells[0]) for text, _ in layers)  # all measured full width
     b.stack(116, SIGN_Z + 4, layers)
     b.label(117.5, "Color grid")
 
