@@ -20,10 +20,13 @@ What the game does with a sign's text (measured in game):
 - Signs in the same spot draw all their texts. Where glyphs of different signs overlap, which
   one ends on top isn't predictable, so layers of one picture shouldn't overlap.
 """
+import math
+from bisect import bisect_right
+
 __all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "CELL_EM", "LINE_EM",
            "CELL_ASPECT", "CELL_BLOCKS", "LINE_BLOCKS", "is_grid_text", "grid_cells", "full_cells",
            "measured_cells", "center_offset_cells", "grid_font", "align_grid", "with_full_line",
-           "brightness_to_grid", "image_to_grid", "image_to_color_layers", "animated_image_to_grid"]
+           "brightness_to_grid", "image_to_grid", "image_to_color_layers", "animation_to_grid"]
 
 FIGURE_SPACE = "\u2007"       # a blank exactly one cell wide
 PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (0.27 em)
@@ -147,8 +150,13 @@ def image_to_grid(image, cols: int, rows: int | None = None, *, ramp: str = GRID
     Image = _pil()
     img = _open(image).convert("L")
     cols, rows = _size(img, cols, rows)
-    pixels = list(img.resize((cols, rows), Image.Resampling.BOX).getdata())
-    values = [(1 - p / 255 if invert else p / 255) ** gamma for p in pixels]
+    return _gray_grid(img.resize((cols, rows), Image.Resampling.BOX), ramp, invert, gamma)
+
+
+def _gray_grid(small, ramp, invert=False, gamma=1.0):
+    """Grid text from a picture already at its grid size."""
+    cols, rows = small.size
+    values = [(1 - p / 255 if invert else p / 255) ** gamma for p in small.convert("L").getdata()]
     return brightness_to_grid([values[r * cols:(r + 1) * cols] for r in range(rows)], ramp)
 
 
@@ -209,32 +217,82 @@ def image_to_color_layers(image, cols: int, rows: int | None = None, *, colors=6
     return _layers(small, _palette([small], colors), ramp)
 
 
-def animated_image_to_grid(image, cols: int, rows: int | None = None, *, ramp: str = GRID_RAMP,
-                           invert: bool = False, colors=None) -> tuple[list, int]:
-    """Frames of an animated picture (GIF, WebP or APNG; a path or a PIL image) for
-    sign_animation: (frames, frame_ticks), where frame_ticks is the average frame time in
-    ticks (40 per second). Frames are grid texts, or lists of color layers if `colors` is given
-    (one palette for all frames)."""
+def _picture_frames(img, cols, rows):
+    """Frames of an animated picture at grid size: ([(start seconds, image)], length seconds)."""
     Image = _pil()
     from PIL import ImageSequence
-    img = _open(image)
-    durations, smalls = [], []
-    size = None
+    frames, t, size = [], 0.0, None
     for frame in ImageSequence.Iterator(img):
-        durations.append(frame.info.get("duration", 100) or 100)
         rgb = frame.convert("RGB")
         size = size or _size(rgb, cols, rows)
-        smalls.append(rgb.resize(size, Image.Resampling.BOX))
-    ticks = max(1, round(sum(durations) / len(durations) / 25))
+        frames.append((t, rgb.resize(size, Image.Resampling.BOX)))
+        t += (frame.info.get("duration") or 100) / 1000
+    return frames, t
+
+
+def _video_frames(path, cols, rows):
+    """Frames of a video at grid size: ([(start seconds, image)], length seconds)."""
+    try:
+        import av
+    except ImportError:
+        raise ImportError("videos need PyAV: pip install av") from None
+    Image = _pil()
+    frames, size = [], None
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        rate = float(stream.average_rate) if stream.average_rate else 30.0
+        for frame in container.decode(stream):
+            t = frame.time if frame.time is not None else len(frames) / rate
+            img = frame.to_image()
+            size = size or _size(img, cols, rows)
+            frames.append((t, img.resize(size, Image.Resampling.BOX)))
+    if not frames:
+        raise ValueError(f"no video frames in {path}")
+    first = frames[0][0]
+    return [(t - first, img) for t, img in frames], frames[-1][0] - first + 1 / rate
+
+
+def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
+                      ramp: str = GRID_RAMP, invert: bool = False, colors=None, start: float = 0.0,
+                      duration: float | None = None, max_frames: int | None = None) -> tuple[list, int]:
+    """Frames for sign_animation from an animated picture (GIF, WebP, APNG; a path or a PIL
+    image, needs Pillow) or a video (MP4, WebM, MOV...; a path, needs PyAV: pip install av).
+    Many "GIFs" online are really short videos in a loop; both work the same.
+
+    Returns (frames, frame_ticks): the animation sampled every `frame_ticks` ticks (40 per
+    second), so it plays at its real speed whatever its own frame rate or frame times. Left
+    out, frame_ticks is the source's usual frame time rounded up to whole ticks (a 30 fps video
+    gives 2 ticks, 20 frames per second; 1 tick is the fastest a sign can change). Frames held
+    longer than that repeat; sign_animation makes repeated frames share their signs.
+    Frames are grid texts, or lists of color layers if `colors` is given (one palette for all).
+    start, duration: the part to use, in seconds. max_frames: stop after that many frames."""
+    _pil()
+    from PIL import UnidentifiedImageError
+    try:
+        timeline, length = _picture_frames(_open(source), cols, rows)
+    except UnidentifiedImageError:
+        timeline, length = _video_frames(source, cols, rows)
+    starts = [t for t, _ in timeline]
+    if frame_ticks is None:
+        steps = sorted(b - a for a, b in zip(starts, starts[1:] + [length]) if b > a)
+        typical = steps[len(steps) // 2] if steps else 0.1
+        frame_ticks = max(1, math.ceil(typical * 40 - 1e-6))
+    end = length if duration is None else min(length, start + duration)
+    picks = []
+    while max_frames is None or len(picks) < max_frames:
+        t = start + len(picks) * frame_ticks / 40
+        if t >= end - 1e-9:
+            break
+        picks.append(max(0, bisect_right(starts, t + 1e-9) - 1))  # the frame showing at time t
+    if not picks:
+        raise ValueError(f"nothing to show between {start} s and {end} s")
+    used = sorted(set(picks))
     if colors is None:
-        frames = []
-        for small in smalls:
-            gray = list(small.convert("L").getdata())
-            values = [(1 - p / 255 if invert else p / 255) for p in gray]
-            frames.append(brightness_to_grid([values[r * size[0]:(r + 1) * size[0]] for r in range(size[1])], ramp))
-        return frames, ticks
-    palette = _palette(smalls, colors)
-    return [_layers(small, palette, ramp) for small in smalls], ticks
+        texts = {i: _gray_grid(timeline[i][1], ramp, invert) for i in used}
+    else:
+        palette = _palette([timeline[i][1] for i in used], colors)
+        texts = {i: _layers(timeline[i][1], palette, ramp) for i in used}
+    return [texts[i] for i in picks], frame_ticks
 
 
 if __name__ == "__main__":

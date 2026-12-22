@@ -80,6 +80,7 @@ driven by one part. The grid text helpers (GRID_RAMP, align_grid, with_full_line
 sm.sign_grid. Every loop is simulated before saving, to check that exactly one frame is on at
 each tick.
 """
+import builtins
 import math
 import sys
 from collections import Counter
@@ -128,7 +129,8 @@ class Builder:
         anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False,
                               logic_pos=(logic_x, LOGIC_Y, 0), logic_width=logic_width)
         connect(switch, anim.enable)
-        self.signs += [s for frame in anim.frames for s in frame]
+        # Repeated frames share their signs: count each sign once
+        self.signs += list({builtins.id(s): s for frame in anim.frames for s in frame}.values())
         self.loops.append((label, anim.stages, frame_ticks, switch))
         return anim
 

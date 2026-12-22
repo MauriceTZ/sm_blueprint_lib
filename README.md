@@ -149,9 +149,10 @@ For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± �
 ```python
 text = sm.image_to_grid("picture.png", cols=40)               # needs Pillow
 layers = sm.image_to_color_layers("picture.png", cols=40, colors=6)
-frames, ticks = sm.animated_image_to_grid("clip.gif", cols=40)  # frames and their speed
+frames, ticks = sm.animation_to_grid("clip.gif", cols=40)     # frames and their speed
 sm.sign_animation(bp, frames, pos=(0, 0, 12), frame_ticks=ticks)
 ```
+`animation_to_grid` also reads videos (MP4, WebM, MOV...; needs PyAV: `pip install av`), since many "GIFs" online are really short videos in a loop. It samples the animation every `frame_ticks` ticks, so it plays at its real speed whatever its frame rate (a 30 fps video gives 2 ticks per frame, 20 per second; pass `frame_ticks=1` for 40); `start`, `duration` and `max_frames` take part of it. Frames that repeat, like a held frame, share their signs.
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
 
 #### Industrial Components

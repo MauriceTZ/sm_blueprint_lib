@@ -2,6 +2,7 @@
 
 Run from the repository root: python test_sign_animation.py
 """
+import builtins
 import math
 from collections import Counter
 
@@ -184,7 +185,7 @@ def test_pictures():
     check(all(not grids[0][0][c].isspace() for c in range(10)) and all(grids[0][0][c].isspace() for c in range(10, 20)),
           "red cells go to the red layer")
 
-    # Animated picture: 3 frames of 100 ms -> 4 ticks
+    # Animated picture with uneven frame times: 100, 300 and 100 ms -> sampled every 4 ticks
     frames = []
     for k in range(3):
         f = Image.new("RGB", (60, 30), "black")
@@ -192,16 +193,74 @@ def test_pictures():
         frames.append(f)
     import io
     buf = io.BytesIO()
-    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=[100, 300, 100], loop=0)
     buf.seek(0)
-    texts, ticks = animated_image_to_grid(Image.open(buf), 12)
-    check(len(texts) == 3 and ticks == 4, f"animated picture: {len(texts)} frames, {ticks} ticks")
-    check(texts[0].split("\n")[0][0] == GRID_RAMP[-1] and texts[2].split("\n")[0][0] == FIGURE_SPACE, "frames follow the picture")
+    texts, ticks = animation_to_grid(Image.open(buf), 12)
+    lit = [t.split("\n")[0].index(GRID_RAMP[-1]) for t in texts]  # where the white square starts
+    check(ticks == 4 and lit == [0, 4, 4, 4, 8], f"animated picture: {ticks} ticks, square at {lit}")
 
+
+def test_video():
+    try:
+        import av
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("  (PyAV or Pillow not installed: videos not checked)")
+        return
+    import os, tempfile
+    path = os.path.join(tempfile.mkdtemp(), "clip.mp4")
+    # 1 s at 30 fps: a white square moving right, 2 px per frame
+    with av.open(path, "w") as out:
+        stream = out.add_stream("mpeg4", rate=30)
+        ctx = stream.codec_context
+        ctx.width, ctx.height, ctx.pix_fmt = 64, 32, "yuv420p"
+        for k in range(30):
+            img = Image.new("RGB", (64, 32), "black")
+            ImageDraw.Draw(img).rectangle((k * 2, 8, k * 2 + 11, 23), fill="white")
+            for packet in stream.encode(av.VideoFrame.from_image(img)):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    texts, ticks = animation_to_grid(path, 32)
+    check(ticks == 2 and len(texts) == 20, f"30 fps video: {ticks} ticks, {len(texts)} frames (expected 2 and 20)")
+    # Frame k is the video at k * 2 ticks = k / 20 s, i.e. video frame 1.5 * k: the square moves 3 px
+    middle = len(texts[0].split("\n")) // 2
+    starts = [next(i for i, c in enumerate(t.split("\n")[middle]) if not c.isspace()) for t in texts]
+    check(starts[0] <= 1 and starts == sorted(starts) and starts[-1] >= 13, f"square position per frame {starts}")
+    texts, ticks = animation_to_grid(path, 32, frame_ticks=1, start=0.5, duration=0.25)
+    check(ticks == 1 and len(texts) == 10, f"part of a video at 1 tick: {ticks} ticks, {len(texts)} frames")
+
+
+def test_dedupe():
+    bp = Blueprint()
+    anim = sign_animation(bp, ["a", "b", "a", "a", "c"], frame_ticks=2)
+    signs = {builtins.id(s) for frame in anim.frames for s in frame}
+    check(len(signs) == 3, f"repeated frames share signs: {len(signs)} signs for 3 distinct frames")
+    check(anim.frames[0] is anim.frames[2] is anim.frames[3], "frames 0, 2 and 3 show the same signs")
+    unique = list({builtins.id(p): p for p in anim.drivers}.values())
+    on = timelines(bp, anim.switch, unique, 10, 200, 260)
+    first = next(t for t in range(len(on[0])) if any(s[t] for s in on))
+    bad = []
+    for t in range(first, 200):
+        shown = [p for p, s in zip(unique, on) if s[t]]
+        if shown != [anim.drivers[(t - first) // 2 % 5]]:
+            bad.append(t)
+    check(not bad, f"deduped frames: wrong frame shown at ticks {bad[:5]}")
+    inputs = Counter()
+    for part in bp.bodies[0].childs:
+        for target in getattr(getattr(part, "controller", None), "controllers", None) or []:
+            inputs[target.id] += 1
+    check(all(inputs[s.controller.id] == 1 for frame in anim.frames for s in frame), "one input per sign")
+    # More than 250 repeats: a second copy of the signs, so no gate gets too many inputs
+    bp = Blueprint()
+    anim = sign_animation(bp, ["x"] * 300 + ["y"], frame_ticks=1)
+    copies = {builtins.id(anim.frames[k][0]) for k in range(300)}
+    check(len(copies) == 2, f"300 repeats use {len(copies)} copies of the sign")
+    LogicSimulator(bp)
 
 if __name__ == "__main__":
     for test in (test_loops, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
-                 test_center, test_full_line, test_pictures):
+                 test_center, test_full_line, test_pictures, test_video, test_dedupe):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")
