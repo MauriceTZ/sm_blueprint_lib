@@ -29,6 +29,10 @@ that combines position and stroke, lines shared by positions would change other 
 Shared by the screen: a decoder with one AND per character, the C gates and a few more.
 For 16x2 with every character: 1280 signs and 2888 gates.
 
+Layout. The logic is glitch-welded too (doglitchweld): every gate in one block behind the
+screen, except the ones to write with, which stay within reach on a panel below it, one per
+block, with a Switch per bit and a Button (switches). A backdrop behind the text joins it all.
+
 Writing: set the character code on char_input and the position on index_input (0 is the top
 left one, row by row) and turn write on, all at the same tick, and keep them 7 ticks. Its
 rising edge writes the character once, however long write stays on, and the new pixels are
@@ -42,7 +46,7 @@ from numpy import ndarray
 
 from ...blocks import ConcreteBlock1
 from ...blueprint import Blueprint
-from ...parts import LogicGate, SmallDigitalSign
+from ...parts import Button, LogicGate, SmallDigitalSign, Switch
 from ...pos import *
 from ...sign_grid import (CELL_BLOCKS, CELL_EM, FIGURE_SPACE, GRID_CHARS, LINE_BLOCKS,
                           PUNCTUATION_SPACE, align_grid, measured_cells)
@@ -78,6 +82,10 @@ class SignCharacterScreen:
                           # the bit to both
     index_input: ndarray  # [bits, 2]: the same for the position
     write: LogicGate      # OR: each rising edge writes the character
+    char_switches: list   # the Switch of each bit of the code, bit 0 first; empty if none
+    index_switches: list  # the same for the position
+    write_button: Button | None
+    logic: list           # every gate but the ones above
     select: list          # one AND per position, on while index_input has it
     glyphs: dict          # code -> its AND gate in the character decoder
     backdrop: object      # the block behind the text, or None
@@ -133,11 +141,38 @@ def dot_matrix_text(pixels, width: int, height: int, dot: str = "#", pitch: str 
     return "\n".join(lines)
 
 
+def _input_panel(corner, bits, switches):
+    """The parts to reach in game, one per block: a column for each bit of the code, a gap, one
+    for each bit of the position, a gap, and one for write; high bits on the left. A bit has, from
+    the top, its NOR gate, its OR gate and its Switch; write has its gate and its Button.
+    Returns (char_input, index_input, write, char_switches, index_switches, write_button)."""
+    def bit_columns(column, count, paint):
+        gates, made = ndarray((count, 2), dtype=object), []
+        for b in range(count):
+            x = column + count - 1 - b
+            gates[b] = LogicGate(corner + (x, 0, 2), paint, "nor"), LogicGate(corner + (x, 0, 1), paint, "or")
+            gates[b, 0].controller.active = True  # on while the bit is off
+            if switches:
+                made.append(Switch(corner + (x, 0, 0), paint))
+                _old_connect(made[b], list(gates[b]))
+        return gates, made
+
+    char_input, char_switches = bit_columns(0, 8, "FF0000")
+    index_input, index_switches = bit_columns(9, bits, "FFFF00")
+    write, write_button = LogicGate(corner + (10 + bits, 0, 2), "FFFFFF", "or"), None
+    if switches:
+        write_button = Button(corner + (10 + bits, 0, 1), "FFFFFF")
+        _old_connect(write_button, write)
+    return char_input, index_input, write, char_switches, index_switches, write_button
+
+
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
                           text: str | Sequence[str] = "", charset: str | None = None,
+                          doglitchweld: bool = True, switches: bool = True,
                           sign=SmallDigitalSign, color: str = "DF7F01", dot: str | None = None,
                           pitch: str = FIGURE_SPACE * 2, backdrop: str | None = "222222",
-                          logic_pos: Pos | Sequence | None = None) -> SignCharacterScreen:
+                          logic_pos: Pos | Sequence | None = None,
+                          panel_pos: Pos | Sequence | None = None) -> SignCharacterScreen:
     """A screen of ncols x nrows characters of 5x8 pixels, with a blank pixel between them.
 
     pos: the screen is centered on a sign at pos (the signs themselves are moved left by
@@ -146,6 +181,12 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     charset: the characters it can show, e.g. "0123456789"; None for all. A blank always can.
         The fewer characters, the fewer parts: signs per position are 40 with all of them, 35
         with ASCII, 27 with A-Z and 0-9, 10 with digits.
+    doglitchweld: put the logic in one block, as in midi_converter. If not, it spreads behind
+        the screen, one gate per block, wider than the text. The gates to write with
+        (char_input, index_input and write) are on the panel either way, one per block.
+    switches: also put on the panel a Switch for each bit of the code and of the position, and a
+        Button for write, each under its gates and wired to them. Other parts can be wired to
+        the same gates; leave the switches off then.
     sign, color: the sign type and color of the pixels ("DF7F01", the signs' default, shows
         the text cyan).
     dot, pitch: the glyph drawn as a pixel ("#", or "8" where signs draw several pixels), and
@@ -153,9 +194,13 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         taller than wide, like on a real 1602 LCD; a line, and so a row of pixels, is 1.42 em
         tall. Use only the blanks in _BLANK_EM. Signs draw several pixels only if `dot` is in
         GRID_CHARS and `pitch` is figure spaces, as only then do the dots line up.
-    backdrop: color of a block behind the text, which also hides the logic (None: no block).
-    logic_pos: lowest corner of the logic. By default it goes behind the screen, each cell
-        behind its position; with one pixel per sign, the cells show the same picture.
+    backdrop: color of a block right behind the text, for contrast, which also hides the
+        glitch-welded logic and holds everything together (None: no block, and the panel isn't
+        attached to the signs).
+    logic_pos: where the glitch-welded logic goes, or its lowest corner if it spreads (default:
+        behind the backdrop).
+    panel_pos: where the panel goes: the position of the Switch of the code's high bit, its lower
+        left part (default: right below the backdrop, centered).
     """
     pos = check_pos(pos)
     width, height, count = 6 * ncols - 1, 9 * nrows - 1, ncols * nrows
@@ -193,28 +238,45 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     # middle column is at pos
     shift = round(((width - 1) * pitch_em / 2 + lead) * em_blocks)
     sign_pos = pos + (-shift, 0, 0)
-    origin = check_pos(logic_pos) if logic_pos is not None else pos + (1 - width // 2, 3, 1 - height // 2)
+
+    # The blocks behind the text and a margin of 1, wide enough for the panel hanging from them.
+    # A part at y fills the block at y - 1 (its default rotation) and a block at y fills y: the
+    # signs are at pos.y - 1, the backdrop and the panel at pos.y and the logic from pos.y + 1
+    bits = get_bits_required(count)
+    box = sign(sign_pos, color, "")._box
+    first_x, center_z = sign_pos.x + box.x / 2 + lead * em_blocks, sign_pos.z + box.y / 2
+    last_x, half_height = first_x + (width - 1) * pitch_em * em_blocks, height * line_blocks / 2
+    margin = _DOT_EM / 2 * em_blocks + 1
+    x0, x1 = math.floor(first_x - margin), math.ceil(last_x + margin)
+    z0, z1 = math.floor(center_z - half_height - 1), math.ceil(center_z + half_height + 1)
+    if panel_pos is None:
+        panel_width = 11 + bits
+        panel_x = round((first_x + last_x - panel_width) / 2)
+        x0, x1 = min(x0, panel_x), max(x1, panel_x + panel_width)
+        panel_pos = (panel_x, pos.y + 1, z0 - 3)
+    char_input, index_input, write, char_switches, index_switches, write_button = _input_panel(
+        check_pos(panel_pos), bits, switches)
+    block = ConcreteBlock1((x0, pos.y, z0), backdrop, (x1 - x0, 1, z1 - z0)) if backdrop else None
+
+    if logic_pos is not None:
+        origin = check_pos(logic_pos)
+    elif doglitchweld:
+        origin = sign_pos + (int(box.x) // 2, 2 if backdrop else 1, 0)  # touching the backdrop or the signs
+    else:
+        origin = pos + (1 - width // 2, 2, 1 - height // 2)
+
+    logic = []
 
     def gate(offset, paint, mode, active=False):
-        made = LogicGate(origin + offset, paint, mode)
+        made = LogicGate(origin + ((0, 0, 0) if doglitchweld else offset), paint, mode)
         made.controller.active = active
         logic.append(made)
         return made
 
-    logic = []
-
-    # y = 0-1: cells, 2: position gates, 3: shared logic. A gate that is on at rest starts on.
-    bits = get_bits_required(count)
-    char_input = ndarray((8, 2), dtype=object)
-    for b in range(8):
-        char_input[b] = (gate((13 - b, 3, 0), "FF0000", "nor", True), gate((13 - b, 3, 1), "FF0000", "or"))
-    index_input = ndarray((bits, 2), dtype=object)
-    for b in range(bits):
-        index_input[b] = (gate((14 + bits - b, 3, 0), "FFFF00", "nor", True),
-                          gate((14 + bits - b, 3, 1), "FFFF00", "or"))
+    # Offsets when it spreads: y = 0-1: cells, 2: position gates, 3: shared logic. A gate that is
+    # on at rest starts on.
     # From the tick write is on: pulse at 1, middle at 3 and late ones at 5; hold is off, and so
     # the picks on, 2 ticks after each
-    write = gate((16 + bits, 3, 0), "FFFFFF", "or")
     write_off = gate((16 + bits, 3, 1), "888888", "nor", True)
     pulse = gate((16 + bits, 3, 2), "00FF00", "and")
     delays = [gate((17 + bits, 3, z), "00FF00", "or") for z in range(3)]  # at 2, 3 and 4
@@ -281,19 +343,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             else:
                 _old_connect(cells[r, c, n ^ 1], turn_off)  # read the pair's other cell
                 _old_connect(turn_off, cells[r, c, n])
-    bp.add([logic, list(signs.flat)])
-
-    block = None
-    if backdrop:
-        box = signs[0, 0, 0]._box
-        center_x, center_z = sign_pos.x + box.x / 2 + lead * em_blocks, sign_pos.z + box.y / 2
-        left = center_x - _DOT_EM / 2 * em_blocks - 1
-        right = center_x + ((width - 1) * pitch_em + _DOT_EM / 2) * em_blocks + 1
-        bottom, top = center_z - height * line_blocks / 2 - 1, center_z + height * line_blocks / 2 + 1
-        x0, z0 = math.floor(left), math.floor(bottom)
-        block = ConcreteBlock1((x0, sign_pos.y + 2, z0), backdrop,
-                               (math.ceil(right) - x0, 1, math.ceil(top) - z0))
-        bp.add(block)
-
+    bp.add([list(signs.flat), logic, list(char_input.flat), list(index_input.flat), write,
+            char_switches, index_switches] + [part for part in (write_button, block) if part])
     return SignCharacterScreen(signs, cells, [_pixels(s) for s in strokes], char_input, index_input, write,
-                               select, glyphs, block, (width, height), (pitch_em * em_blocks, line_blocks))
+                               char_switches, index_switches, write_button, logic, select, glyphs, block,
+                               (width, height), (pitch_em * em_blocks, line_blocks))

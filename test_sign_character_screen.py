@@ -5,6 +5,7 @@ from collections import Counter
 from numpy import ndenumerate
 
 from src.sm_blueprint_lib import *
+from builtins import id  # the library's * import hides it with a module
 
 FAILED = []
 # (character code, pixel 5 * y + x) pairs for test_minimum
@@ -28,19 +29,22 @@ def check(ok, what):
         print("  FAILED:", what)
 
 
-def build(ncols=4, nrows=2, text="", charset=None):
-    """A screen with a Switch per input bit and a Switch as the write input."""
+def build(ncols=4, nrows=2, text="", charset=None, **options):
+    """A screen and what writes on it: its own switches and button, or with switches=False, other
+    parts wired to its input gates."""
     bp = Blueprint()
-    screen = sign_character_screen(bp, ncols, nrows, (0, 0, 10), text=text, charset=charset)
-    chars = [Switch((-20 + b, -2, 0), "222222") for b in range(8)]
-    index = [Switch((-30 + b, -2, 0), "222222") for b in range(len(screen.index_input))]
-    write = Switch((-40, -2, 0), "222222")
-    bp.add(chars, index, write)
-    for b, switch in enumerate(chars):
-        connect(switch, list(screen.char_input[b]))
-    for b, switch in enumerate(index):
-        connect(switch, list(screen.index_input[b]))
-    connect(write, screen.write)
+    screen = sign_character_screen(bp, ncols, nrows, (0, 0, 10), text=text, charset=charset, **options)
+    chars, index, write = screen.char_switches, screen.index_switches, screen.write_button
+    if not options.get("switches", True):
+        chars = [Switch((-20 + b, -2, 0), "222222") for b in range(8)]
+        index = [Switch((-30 + b, -2, 0), "222222") for b in range(len(screen.index_input))]
+        write = Switch((-40, -2, 0), "222222")
+        bp.add(chars, index, write)
+        for b, switch in enumerate(chars):
+            connect(switch, list(screen.char_input[b]))
+        for b, switch in enumerate(index):
+            connect(switch, list(screen.index_input[b]))
+        connect(write, screen.write)
     return bp, screen, chars, index, write
 
 
@@ -51,6 +55,16 @@ def set_value(sim, switches, value, tick):
 
 def lit_pixels(char):
     return {(x, y) for y, row in enumerate(lcd_glyph(char)) for x in range(5) if row >> (4 - x) & 1}
+
+
+def cells_of(part):
+    """The blocks a part fills: a part at y with its default rotation fills y - 1, a block y."""
+    x, y, z = part.pos.x, part.pos.y, part.pos.z
+    if hasattr(part, "bounds"):
+        size = part.bounds
+        return {(x + i, y + j, z + k) for i in range(size.x) for j in range(size.y) for k in range(size.z)}
+    assert (part.xaxis, part.zaxis) == (1, -2), "only the default rotation"
+    return {(x + i, y - 1, z + k) for i in range(int(part._box.x)) for k in range(int(part._box.y))}
 
 
 def wrong_pixels(sim, screen, shown):
@@ -145,18 +159,54 @@ def test_parts():
     check(all(inputs[s.controller.id] == 1 for s in screen.signs.flat), "one input per sign")
     check(all(inputs[s.controller.id] == 1 and s.controller.id in {t.id for t in c.controller.controllers}
               for s, c in zip(screen.signs.flat, screen.cells.flat)), "each sign driven by its cell")
-    for charset in (None, "".join(map(chr, range(33, 127)))):  # even and odd number of strokes
-        links = {(p.controller.id, t.id) for p in build(3, 2, charset=charset)[0].bodies[0].childs
-                 if hasattr(p, "controller") for t in p.controller.controllers or []}
-        check(not [1 for a, b in links if a != b and (b, a) in links],
-              "no two parts connected both ways (the game removes those)")
-    logic = Counter((p.pos.x, p.pos.y, p.pos.z) for p in parts if isinstance(p, (LogicGate, Switch)))
-    check(max(logic.values()) == 1, "no two logic parts in one block")
-    sign = screen.signs[0, 0, 0]
+    check(kinds["Switch"] == 8 + bits and kinds["Button"] == 1, "a switch per bit and a button")
     outputs = max(len(p.controller.controllers or []) for p in parts if hasattr(p, "controller"))
     check(outputs <= 255 and max(inputs.values()) <= 255, "255 connections per gate")
-    check(screen.backdrop.pos.y == sign.pos.y + 2, "the backdrop is behind the signs")
-    LogicSimulator(bp)
+    LogicSimulator(bp)  # refuses parts connected both ways, which the game would disconnect
+
+
+def test_layout():
+    for ncols, nrows, charset in ((16, 2, None), (1, 1, None), (2, 1, "0123456789"), (4, 3, "0123456789")):
+        for options in ({}, {"doglitchweld": False}, {"switches": False}, {"backdrop": None}):
+            label = f"{ncols}x{nrows} {charset or 'all'} {options}"
+            bp = Blueprint()
+            screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset, **options)
+            parts = bp.bodies[0].childs
+            weld = options.get("doglitchweld", True)
+            spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
+            check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
+            # Only the signs share blocks between them, and the glitch-welded logic
+            piles = [list(screen.signs.flat)] + ([screen.logic] if weld else [])
+            piled = {id(p) for pile in piles for p in pile}
+            groups = [pile[0] for pile in piles] + [p for p in parts if id(p) not in piled]
+            filled = Counter(cell for p in groups for cell in cells_of(p))
+            check(max(filled.values()) == 1, f"{label}: parts overlap")
+            # The panel: every input gate, switch and button with nothing in front (towards -y)
+            reach = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
+                     *screen.char_switches, *screen.index_switches] + [screen.write_button] * bool(screen.write_button)
+            hidden = [p for p in reach for x, y, z in cells_of(p) if any((x, j, z) in filled for j in range(y - 9, y))]
+            check(not hidden and not {id(p) for p in reach} & piled, f"{label}: {len(hidden)} inputs out of reach")
+            bits = [*zip(screen.char_input, screen.char_switches), *zip(screen.index_input, screen.index_switches)]
+            check(all((n.pos.x, n.pos.z - 1) == (o.pos.x, o.pos.z) == (s.pos.x, s.pos.z + 1) for (n, o), s in bits),
+                  f"{label}: each switch under its gates")
+            check(len(bits) == (0 if options.get("switches") is False else 8 + len(screen.index_input)), f"{label}: switches")
+            xs = [o.pos.x for _, o in [*screen.index_input[::-1]]]
+            check([o.pos.x for _, o in screen.char_input[::-1]] == [*range(xs[0] - 9, xs[0] - 1)]
+                  and xs == [*range(xs[0], xs[0] + len(xs))] and screen.write.pos.x == xs[-1] + 2,
+                  f"{label}: high bits on the left, a gap between groups")
+            if screen.backdrop:
+                check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y, f"{label}: the backdrop touches the signs' back")
+            if screen.backdrop and weld:  # all in one piece
+                seen, todo = set(), [next(iter(filled))]
+                while todo:
+                    x, y, z = cell = todo.pop()
+                    if cell in filled and cell not in seen:
+                        seen.add(cell)
+                        todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
+                check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+    bp = Blueprint()
+    screen = sign_character_screen(bp, 2, 1, logic_pos=(40, 3, 2), panel_pos=(50, 1, 7))
+    check(screen.logic[0].pos == Pos(40, 3, 2) and screen.char_switches[7].pos == Pos(50, 1, 7), "logic_pos and panel_pos")
 
 
 def test_initial_text():
@@ -173,12 +223,13 @@ def test_initial_text():
 def test_writes():
     for charset in (None, "".join(map(chr, range(33, 127))), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "0123456789"):
         random_writes(charset)
+    random_writes("0123456789", doglitchweld=False, switches=False)
 
 
-def random_writes(charset):
+def random_writes(charset, **options):
     """Writes a character every 7 ticks, code and index set at the same tick as write."""
     rng = random.Random(7)
-    bp, screen, chars, index, write = build(4, 2, ["12", "34"], charset)
+    bp, screen, chars, index, write = build(4, 2, ["12", "34"], charset, **options)
     shown = [list("12  "), list("34  ")]
     sim = LogicSimulator(bp)
     t = 5
@@ -211,7 +262,7 @@ def test_timing():
 
 
 if __name__ == "__main__":
-    for test in (test_font, test_minimum, test_texts, test_parts, test_initial_text, test_writes, test_timing):
+    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_initial_text, test_writes, test_timing):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")

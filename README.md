@@ -161,9 +161,13 @@ The game centers a text on its widest line but measures it *without its blanks*,
 ```python
 screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 11),
                                   text=["Hola mundo!", "LCD 1602"])
-# screen.char_input[b] and screen.index_input[b]: (NOR, OR) pairs, bit 0 first: connect each bit to both
-# a rising edge on screen.write writes the character at that index (0 = top left, row by row)
+# To write from your own circuit: connect each bit to both gates of its pair, bit 0 first
+sm.connect(code_bit_0, list(screen.char_input[0]))    # the character's code: 8 bits
+sm.connect(index_bit_0, list(screen.index_input[0]))  # its position: 0 = top left, row by row
+sm.connect(write_signal, screen.write)                # a rising edge writes it
 ```
+The logic is glitch-welded in one block behind the screen, as `midi_converter` does with `doglitchweld`; pass `doglitchweld=False` to spread it, one gate per block. The gates to write with stay within reach on a panel below the screen, with a switch per bit and a button for `write` (`switches=False` leaves those out, not the gates). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
+
 Pass `charset` with only the characters you need to use fewer parts. For 16x2 characters:
 
 | charset | signs per character | signs | gates |
@@ -173,7 +177,7 @@ Pass `charset` with only the characters you need to use fewer parts. For 16x2 ch
 | A-Z and 0-9 | 27 | 864 | 1923 |
 | digits | 10 | 320 | 759 |
 
-Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes; `python demo_sign_lcd.py` builds a 16x2 screen with switches to write on it, and samples of other glyphs as pixels.
+Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes; `python demo_sign_lcd.py` builds a 16x2 screen, and samples of other glyphs as pixels.
 
 #### Industrial Components
 ```python
