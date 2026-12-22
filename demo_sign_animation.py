@@ -9,6 +9,10 @@ Run from the repository root:
     python demo_sign_animation.py               -> "Sign layers test" and "Sign animation test"
     python demo_sign_animation.py --layers      -> only "Sign layers test"
     python demo_sign_animation.py --animation   -> only "Sign animation test"
+    python demo_sign_animation.py --video clip.mp4 [--cols 40] [--colors 6] [--seconds 5]
+                                                -> only "Sign video test", from your own GIF
+                                                   or video (MP4, WebM...; needs Pillow, and
+                                                   PyAV for videos: pip install pillow av)
 
 A blueprint is created in your Scrap Mechanic blueprint folder if it doesn't exist yet,
 otherwise it is overwritten. If the folder can't be found, it is written to a json file in
@@ -43,6 +47,8 @@ the current folder instead.
 wait for it to stop before turning it on again):
     1. Ball: a ball bouncing, 24 frames of 3 ticks, over a background sign that is always on.
        Every frame has the background's walls and floor, so all frames line up the same way.
+       The ball passes the same spots going and coming back: those frames share their sign,
+       so the 24 frames use 13 signs.
     2. Speed: counters 0-9 that change every 1, 2, 4 and 8 ticks (40, 20, 10 and 5 frames per
        second). Recorded at 60 fps, all four show their 10 digits always in order, at 39.7,
        20.0, 10.1 and 5.1 changes per second, with no skipped, doubled or blank frame: signs
@@ -52,6 +58,12 @@ wait for it to stop before turning it on again):
        way; it doesn't, because leading spaces don't count for centering (see "Centering"),
        so the frames jump sideways. Kept to compare with the grid video.
     4. Grid video: the same video on the character grid, 30x12, 16 frames of 4 ticks.
+
+"Sign video test" (--video): your GIF or video on the character grid, `--cols` characters wide
+(40 by default), in gray or with `--colors` colors (one sign per color in each frame), at its
+own speed: sm.animation_to_grid samples it every few ticks (2 for 25-30 fps, 1 for 60 fps).
+`--seconds` keeps only its start. It has a Switch like the others. Every frame adds a sign and a
+Timer, so a long video makes a big creation.
 
 Seen in game: texts overlay; where identical glyphs of different signs overlap, one of them
 covers the others, but which one isn't predictable (the second sign in "Same text", the first
@@ -75,8 +87,9 @@ so text made only of these characters is a true grid. A line is 1.41 em tall, so
 is 2.49 times as tall as it is wide (measured with the ruler, in both fonts).
 
 How the frames are switched: sm.sign_animation (prebuilds/sign_animation.py) puts one sign per
-frame in one spot and turns them on one after another with a loop of delays; each frame sign is
-driven by one part. The grid text helpers (GRID_RAMP, align_grid, with_full_line...) come from
+frame in one spot and turns them on one after another with a loop of delays; each sign is
+driven by one part (a frame that repeats shares its signs, through an OR gate fed by every delay
+where it shows). The grid text helpers (GRID_RAMP, align_grid, with_full_line...) come from
 sm.sign_grid. Every loop is simulated before saving, to check that exactly one frame is on at
 each tick.
 """
@@ -122,6 +135,12 @@ class Builder:
     def label(self, center_x, text, z=0):
         """A Large sign centered under an exhibit."""
         return self.sign(LargeDigitalSign, (round(center_x - 4), 0, z), text)
+
+    def switch_next_to_label(self, center_x):
+        """A Switch on the left of the label under an exhibit."""
+        switch = Switch((round(center_x - 4) - 2, 0, 1), "222222")
+        self.bp.add(switch)
+        return switch
 
     def animation(self, frames, x, z, frame_ticks, switch, label, logic_x, logic_width=6):
         """Frames on Small signs in one spot, played by sm.sign_animation, with the logic on
@@ -312,11 +331,7 @@ def layers_blueprint():
 
 def animation_blueprint():
     b = Builder("Sign animation test")
-
-    def switch_next_to_label(center_x):
-        switch = Switch((round(center_x - 4) - 2, 0, 1), "222222")
-        b.bp.add(switch)
-        return switch
+    switch_next_to_label = b.switch_next_to_label
 
     # 1. Ball: background always on + one sign per frame, all in one spot
     background, frames = ball_frames()
@@ -341,6 +356,35 @@ def animation_blueprint():
     b.label(79.5, "Grid vid (switch)")
     b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks", logic_x=74)
     return b
+
+
+def video_blueprint(path, cols=40, colors=None, seconds=None):
+    """Your GIF or video on the character grid, at its own speed, with a Switch."""
+    b = Builder("Sign video test")
+    frames, ticks = animation_to_grid(path, cols, colors=colors, duration=seconds)
+    first = frames[0] if isinstance(frames[0], str) else frames[0][0][0]
+    rows, font = len(first.split("\n")), grid_font(first, SmallDigitalSign)
+    distinct = len({str(frame) for frame in frames})
+    print(f"  {path}: {len(frames)} frames of {ticks} ticks ({len(frames) * ticks / 40:.2f} s), "
+          f"{distinct} different, {cols}x{rows} characters, {font} font")
+    # High enough that the picture, centered on its sign, stays above the label
+    z = 2 + math.ceil(rows * LINE_BLOCKS[font] / 2)
+    width = max(6, math.ceil(math.sqrt(2 * len(frames))))  # logic in a square behind the picture
+    b.label(1.5, "Video (switch)")
+    b.animation(frames, 0, z, ticks, b.switch_next_to_label(1.5), f"Video, {ticks} ticks",
+                logic_x=round(1.5 - width / 2), logic_width=width)
+    return b
+
+
+def option(name, convert, default=None):
+    """The value given after `name` on the command line (e.g. --cols 40), or `default`."""
+    args = sys.argv[1:]
+    if name not in args:
+        return default
+    i = args.index(name)
+    if i + 1 == len(args):
+        sys.exit(f"{name} needs a value")
+    return convert(args[i + 1])
 
 
 # ---------------------------------------------------------------------------
@@ -429,10 +473,15 @@ def save(name, bp):
 def main():
     only_layers, only_animation = "--layers" in FLAGS, "--animation" in FLAGS
     builders = []
-    if not only_animation:
-        builders.append(layers_blueprint())
-    if not only_layers:
-        builders.append(animation_blueprint())
+    video = option("--video", str)
+    if video:
+        builders.append(video_blueprint(video, option("--cols", int, 40), option("--colors", int),
+                                        option("--seconds", float)))
+    else:
+        if not only_animation:
+            builders.append(layers_blueprint())
+        if not only_layers:
+            builders.append(animation_blueprint())
     for b in builders:
         parts = len(b.bp.bodies[0].childs)
         driven = check_inputs(b)
