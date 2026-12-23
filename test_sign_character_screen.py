@@ -35,21 +35,21 @@ def check(ok, what):
         print("  FAILED:", what)
 
 
-def build(ncols=4, nrows=2, text="", charset=None, **options):
+def build(ncols=4, nrows=2, text="", charset=None, code_bits=8, **options):
     """A screen and what writes on it: its own switches and button, or with switches=False, other
-    parts wired to its input gates."""
+    parts wired to the lower gates of its pins, except the ones of the code from code_bits on."""
     bp = Blueprint()
     screen = sign_character_screen(bp, ncols, nrows, (0, 0, 10), text=text, charset=charset, **options)
     chars, index, write = screen.char_switches, screen.index_switches, screen.write_button
     if not options.get("switches", True):
-        chars = [Switch((-20 + b, -2, 0), "222222") for b in range(8)]
+        chars = [Switch((-20 + b, -2, 0), "222222") for b in range(code_bits)]
         index = [Switch((-30 + b, -2, 0), "222222") for b in range(len(screen.index_input))]
         write = Switch((-40, -2, 0), "222222")
         bp.add(chars, index, write)
         for b, switch in enumerate(chars):
-            connect(switch, list(screen.char_input[b]))
+            connect(switch, screen.char_input[b, 1])
         for b, switch in enumerate(index):
-            connect(switch, list(screen.index_input[b]))
+            connect(switch, screen.index_input[b, 1])
         connect(write, screen.write)
     return bp, screen, chars, index, write
 
@@ -317,8 +317,9 @@ def test_initial_text():
 def test_writes():
     for charset in (None, "".join(map(chr, range(33, 127))), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "0123456789"):
         random_writes(charset)
-    random_writes("0123456789", doglitchweld=False, switches=False)
-    random_writes("0123456789", module=None)
+        random_writes(charset, switches=False)
+    random_writes("0123456789", module=None, doglitchweld=False)
+    random_writes("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", switches=False, code_bits=7)  # nothing wired to D7
 
 
 def random_writes(charset, **options):
@@ -338,11 +339,16 @@ def random_writes(charset, **options):
         shown[position // 4][position % 4] = chr(code)
         t += 7
     sim.run(until=t + 20)
-    check(wrong_pixels(sim, screen, shown) == 0, f"{charset}: 40 random writes, one every 7 ticks")
+    check(wrong_pixels(sim, screen, shown) == 0, f"{charset} {options}: 40 random writes, one every 7 ticks")
 
 
 def test_timing():
-    bp, screen, chars, index, write = build(2, 1, "8b")
+    for switches in (True, False):
+        one_write(switches)
+
+
+def one_write(switches):
+    bp, screen, chars, index, write = build(2, 1, "8b", switches=switches)
     sim = LogicSimulator(bp)
     set_value(sim, chars, ord("A"), 10)
     set_value(sim, index, 1, 10)

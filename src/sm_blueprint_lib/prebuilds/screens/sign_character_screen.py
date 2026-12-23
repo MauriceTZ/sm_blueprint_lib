@@ -45,7 +45,8 @@ Writing: set the character code on char_input and the position on index_input (0
 left one, row by row) and turn write on, all at the same tick, and keep them 7 ticks. Its
 rising edge writes the character once, however long write stays on, and the new pixels are
 there 10 ticks after it (the last stroke 11, if they are odd). It takes a write every 7 ticks.
-Codes outside the charset write a blank.
+Codes outside the charset write a blank. Connect each bit to the OR gate of its pair, the lower
+one (or to both); a bit with nothing connected is a 0.
 """
 import math
 from dataclasses import dataclass
@@ -92,7 +93,7 @@ class SignCharacterScreen:
     cells: ndarray        # the XOR gate that holds each stroke and drives its sign
     strokes: list         # the pixels (x, y) each stroke draws
     char_input: ndarray   # [8, 2]: (NOR, OR) for each bit of the code, bit 0 first: connect
-                          # the bit to both
+                          # the bit to the OR, or to both
     index_input: ndarray  # [bits, 2]: the same for the position
     write: LogicGate      # OR: each rising edge writes the character
     char_switches: list   # the Switch of each bit of the code, bit 0 first; empty if none
@@ -186,6 +187,7 @@ def _inputs(code_spots, index_spots, write_spot, button_spot, switches, paint=No
         for b, (nor_spot, or_spot, switch_spot) in enumerate(spots):
             gates[b] = LogicGate(nor_spot, paint or color, "nor"), LogicGate(or_spot, paint or color, "or")
             gates[b, 0].controller.active = True  # on while the bit is off
+            _old_connect(gates[b, 1], gates[b, 0])  # a gate with no inputs is off: a pin left alone is a 0
             if switches:
                 made.append(Switch(switch_spot, color))
                 _old_connect(made[b], list(gates[b]))
@@ -309,8 +311,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         behind the screen, one gate per block. The gates to write with (char_input, index_input
         and write) are apart either way, one per block.
     switches: also make a Switch for each bit of the code and of the position, and a Button for
-        write, each under its gates and wired to them. Other parts can be wired to the same
-        gates; leave the switches off then.
+        write, each under its gates and wired to them. Leave them off to wire your own circuit to
+        the gates.
     dot, pitch: what draws a pixel, and the blanks from one column to the next. By default, a
         solid rectangle (sign_grid.SOLID_DOT or GRID_DOT) every two figure spaces (54 px of the
         font), which make pixels a bit taller than wide, like on a real 1602 LCD; a row of pixels

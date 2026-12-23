@@ -163,12 +163,12 @@ The game centers a text on its widest line but measures it *without its blanks*,
 ```python
 screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 18),
                                   text=["Hola mundo!", "LCD 1602"], module="blue")
-# To write from your own circuit: connect each bit to both gates of its pair, bit 0 first
-sm.connect(code_bit_0, list(screen.char_input[0]))    # the character's code: 8 bits
-sm.connect(index_bit_0, list(screen.index_input[0]))  # its position: 0 = top left, row by row
-sm.connect(write_signal, screen.write)                # a rising edge writes it
+# To write from your own circuit: connect each bit to the second gate of its pair (the lower one in game)
+sm.connect(code_bit_0, screen.char_input[0, 1])    # the character's code: 8 bits, bit 0 first
+sm.connect(index_bit_0, screen.index_input[0, 1])  # its position: 0 = top left, row by row
+sm.connect(write_signal, screen.write)             # a rising edge writes it
 ```
-`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 18 parts. The pins are the gates to write with, labeled D7-D0 (code), E (write) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates. Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
+`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 18 parts. The pins are the gates to write with, labeled D7-D0 (code), E (write) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
 
 The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` puts the logic in a box behind the screen, one gate per block.
 

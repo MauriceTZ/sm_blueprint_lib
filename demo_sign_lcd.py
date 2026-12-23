@@ -10,10 +10,10 @@ exists it is overwritten. If the folder can't be found, it is written to a json 
 "Sign LCD test": a 16x2 screen that starts with "Hola mundo! 1602" / "Carteles LCD áñ°". To write
 a character, on the switches below the pins: set its code on D7-D0 (red; "A" is 65, 01000001, so
 D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the bottom one), then
-press the button of E (white). It flickers for 4 ticks before its new shape. Each pin is the two
-gates its switch drives, which is where to wire your own circuit (each bit to both); E is one. The
-rest of the logic is in one block inside the bezel, or with --spread one gate per block behind the
-board.
+press the button of E (white). It flickers for 4 ticks before its new shape. --no-switches leaves
+the switches and the button out, to write with your own circuit: each pin is two gates (E, one), and
+each bit goes to the lower one. A pin with nothing wired to it is a 0. The rest of the logic is in
+one block inside the bezel, or with --spread in a box behind the board, one gate per block.
 
 What to look at: the letters should be solid, centered in the window and right on its surface, also
 seen from the side, and each label right over its pin.
@@ -58,9 +58,12 @@ to write a character in game, with the switches below the pins:
   2. set its position on the A pins (yellow): 0 is the top left one, and on a screen of 16
      columns the second row starts at 16
   3. press the button of E (white)
+with --no-switches, wire your own circuit to the pins: each bit to the lower gate of its pin (one
+with nothing wired is a 0), and a write signal to the gate of E. Keep the code and the position for
+7 ticks from the moment it turns on.
 
 examples:
-  python demo_sign_lcd.py --module green
+  python demo_sign_lcd.py --module green --no-switches
   python demo_sign_lcd.py --cols 20 --rows 4 --charset ascii
   python demo_sign_lcd.py --color Red,Yellow --backlight Concrete_Block_1"""
 
@@ -87,6 +90,8 @@ def command_line():
     parser.add_argument("--spread", action="store_true",
                         help="put the logic in a box behind the screen, one gate per block, instead of all of it in "
                              "one block")
+    parser.add_argument("--no-switches", action="store_false", dest="switches",
+                        help="leave out the switches and the button below the pins, to use your own circuit")
     return parser
 
 
@@ -148,9 +153,13 @@ def screen_blueprint(ncols, nrows, charset="all", spread=False, **options):
     bp = Blueprint()
     screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), **options)
     if options.get("module", "blue") is None:
-        # Labels under the panel's switches: Small signs, 3x2 blocks (a module has its own)
-        char, index, write = screen.char_switches[-1].pos, screen.index_switches[-1].pos, screen.write_button.pos
-        index_x = index.x + (len(screen.index_switches) - 3) // 2
+        # Labels under the panel, which ends in the switches or, without them, in the gates: Small
+        # signs, 3x2 blocks (a module has its own)
+        lowest = [screen.char_input[-1, 1], screen.index_input[-1, 1], screen.write]
+        if options.get("switches", True):
+            lowest = [screen.char_switches[-1], screen.index_switches[-1], screen.write_button]
+        char, index, write = (part.pos for part in lowest)
+        index_x = index.x + (len(screen.index_input) - 3) // 2
         bp.add(SmallDigitalSign(char + (2, 0, -2), ORANGE, "char"),
                SmallDigitalSign((index_x, index.y, index.z - 2), ORANGE, "index"),
                SmallDigitalSign((max(write.x - 1, index_x + 3), write.y, write.z - 2), ORANGE, "write"))
@@ -180,7 +189,9 @@ def check_texts(screen, dot):
 def check_layout(screen, spread):
     """The gates to write with and the switches have a block each; the other gates share one, unless they spread."""
     panel = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
-             *screen.char_switches, *screen.index_switches, screen.write_button]
+             *screen.char_switches, *screen.index_switches]
+    if screen.write_button is not None:
+        panel.append(screen.write_button)
     spots = Counter((p.pos.x, p.pos.y, p.pos.z) for p in panel + screen.logic)
     used = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
     assert all(spots[p.pos.x, p.pos.y, p.pos.z] == 1 for p in panel), "two input parts share a block"
@@ -188,21 +199,37 @@ def check_layout(screen, spread):
     print(f"  inputs: {len(panel)} parts, one per block; the other {len(screen.logic)} gates in {len(used)} block(s)")
 
 
+def what_writes(bp, screen):
+    """(blueprint to simulate, Switches of the code, of the position, Button). Without switches, others
+    are wired to the pins in a copy of the blueprint, so the one that is saved doesn't have them."""
+    if screen.write_button is not None:
+        return bp, screen.char_switches, screen.index_switches, screen.write_button
+    code, position = ([Switch((0, 0, 0), ORANGE) for _ in pins] for pins in (screen.char_input, screen.index_input))
+    button = Button((0, 0, 0), ORANGE)
+    for switch, gates in zip(code + position, [*screen.char_input, *screen.index_input]):
+        connect(switch, gates[1])
+    connect(button, screen.write)
+    copy = Blueprint()
+    copy.add(bp.bodies[0].childs, code, position, button)
+    return copy, code, position, button
+
+
 def check_writes(bp, screen, text, charset="all"):
-    """Writes characters with the switches and the button, then compares every pixel."""
+    """Writes characters with switches and a button, then compares every pixel."""
     ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
     shown = [list(line.ljust(ncols)) for line in text]
-    sim = LogicSimulator(bp)
+    tried, code, position, button = what_writes(bp, screen)
+    sim = LogicSimulator(tried)
     t = 10
     count = ncols * nrows
     chars = CHARSETS[charset] or "A\u00e9B#"
     writes = [(0, chars[0]), (count - 1, chars[1]), (0, chars[2]), (min(5, count - 1), " "), (count // 2, chars[3])]
     for index, char in writes:
-        for b, switch in enumerate(screen.char_switches):
+        for b, switch in enumerate(code):
             sim.set_input(switch, bool(ord(char) >> b & 1), t)
-        for b, switch in enumerate(screen.index_switches):
+        for b, switch in enumerate(position):
             sim.set_input(switch, bool(index >> b & 1), t)
-        sim.press(screen.write_button, t, 2)
+        sim.press(button, t, 2)
         shown[index // ncols][index % ncols] = char
         t += 7
     sim.run(until=t + 20)
@@ -214,7 +241,8 @@ def check_writes(bp, screen, text, charset="all"):
                   if sim.out[cell.controller.id] for p in stroke}
             wrong += len(on ^ {(x, y) for y in range(8) for x in range(5) if rows[y] >> (4 - x) & 1})
     assert wrong == 0, f"{wrong} pixels wrong after the writes"
-    print(f"  {len(writes)} writes simulated (switches + button): every pixel right")
+    whose = "its" if tried is bp else "other"
+    print(f"  {len(writes)} writes simulated with {whose} switches and button: every pixel right")
 
 
 def save(name, bp):
@@ -238,7 +266,7 @@ def save(name, bp):
 
 def main():
     args = command_line().parse_args()
-    options = {"module": None if args.module == "none" else args.module}
+    options = {"module": None if args.module == "none" else args.module, "switches": args.switches}
     for name in ("backlight", "color", "dot"):  # the library has its own defaults for these
         if getattr(args, name):
             options[name] = getattr(args, name)
