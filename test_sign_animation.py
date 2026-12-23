@@ -7,6 +7,7 @@ import math
 from collections import Counter
 
 from src.sm_blueprint_lib import *
+from test_sign_character_screen import cells_of
 
 failures = []
 
@@ -44,8 +45,9 @@ def test_loops():
             loop = n * d
             t_on, t_off = 10, 10 + 3 * loop + 5
             end = t_off + 3 * loop + 20
-            on = timelines(bp, anim.switch, anim.stages, t_on, t_off, end)
+            on = timelines(bp, anim.switch, anim.drivers, t_on, t_off, end)
             label = f"n={n} d={d}"
+            check(len(anim.frames) == len(anim.drivers) == n, f"{label}: {len(anim.frames)} frames")
             first = next((t for t in range(end + 1) if on[0][t]), None)
             check(first is not None and first <= t_on + d + 4, f"{label}: starts at {first}")
             if first is None:
@@ -55,6 +57,22 @@ def test_loops():
             late = [t for t in range(t_off + (n + 1) * d + 4, end + 1) if any(on[k][t] for k in range(n))]
             check(not late, f"{label}: still running at tick {late[:1]} after the switch turned off")
             check(anim.loop_ticks == loop, f"{label}: loop_ticks {anim.loop_ticks}")
+
+
+def test_both_ways():
+    # The game removes connections that go both ways between two parts, so the simulator refuses
+    # them; a part wired to itself and a loop of 3 are fine
+    for loop, refused in ((1, False), (2, True), (3, False)):
+        bp = Blueprint()
+        gates = [LogicGate((k, 0, 0), "000000", "xor") for k in range(loop)]
+        for k, gate in enumerate(gates):
+            connect(gate, gates[(k + 1) % loop])
+        bp.add(gates)
+        try:
+            LogicSimulator(bp)
+            check(not refused, f"a loop of {loop} was accepted")
+        except ValueError:
+            check(refused, f"a loop of {loop} was refused")
 
 
 def test_long_frames():
@@ -99,9 +117,42 @@ def test_parts():
     check(len(signs) == 4 and all(inputs[s.controller.id] == 1 for s in signs), "every sign has exactly one input")
     check(len({(s.pos.x, s.pos.y, s.pos.z) for s in signs}) == 1, "all signs are in one spot")
     check(all(abs(p.xaxis) != abs(p.zaxis) for p in bp.bodies[0].childs), "valid rotations")
-    cells = Counter((p.pos.x, p.pos.y, p.pos.z) for p in anim.logic)
-    check(max(cells.values()) == 1, "logic parts don't share a cell")
     LogicSimulator(bp)  # refuses Timers with more than one input
+
+
+def test_layout():
+    F = FIGURE_SPACE
+    for frames, moved in ((list("abcab"), False), ([F * 6 + "88", F * 7 + "8"], True)):  # moved to center it
+        for weld in (True, False):
+            for switch in (True, False):
+                bp = Blueprint()
+                anim = sign_animation(bp, frames, (4, 2, 6), frame_ticks=3, doglitchweld=weld, switch=switch)
+                label = f"{len(frames)} frames, weld={weld}, switch={switch}"
+                sign = anim.frames[0][0]
+                check((sign.pos.x != 4) == moved, f"{label}: signs at {sign.pos}")
+                rest = [p for p in anim.logic if p is not anim.enable]
+                spots = {(p.pos.x, p.pos.y, p.pos.z) for p in rest}
+                check(len(spots) == (1 if weld else len(rest)), f"{label}: {len(rest)} parts in {len(spots)} spots")
+                reach = [anim.enable] + ([anim.switch] if switch else [])
+                pile = set().union(*(cells_of(p) for p in rest))
+                groups = [cells_of(sign)] + [cells_of(p) for p in reach] + ([pile] if weld else [cells_of(p) for p in rest])
+                filled = Counter(cell for group in groups for cell in group)
+                check(max(filled.values()) == 1, f"{label}: parts overlap")
+                if not weld:
+                    continue
+                check(not any((x, j, z) in filled for p in reach for x, y, z in cells_of(p) for j in range(y - 9, y)),
+                      f"{label}: enable or its Switch has something in front")
+                seen, todo = set(), [next(iter(filled))]
+                while todo:
+                    x, y, z = cell = todo.pop()
+                    if cell in filled and cell not in seen:
+                        seen.add(cell)
+                        todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
+                check(len(seen) == len(filled), f"{label}: not in one piece")
+    bp = Blueprint()
+    anim = sign_animation(bp, "ab", logic_pos=(20, 3, 1))
+    check([p.pos for p in (anim.logic[1], anim.enable, anim.switch)] == [Pos(20, 3, 1), Pos(19, 3, 1), Pos(18, 3, 1)],
+          "logic_pos")
 
 
 def start_cells(text):
@@ -333,7 +384,7 @@ def test_dedupe():
     LogicSimulator(bp)
 
 if __name__ == "__main__":
-    for test in (test_loops, test_long_frames, test_play_once, test_single_frame, test_parts, test_align,
+    for test in (test_loops, test_both_ways, test_long_frames, test_play_once, test_single_frame, test_parts, test_layout, test_align,
                  test_center, test_full_line, test_ramp, test_pictures, test_black, test_video, test_dedupe):
         before = len(failures)
         test()

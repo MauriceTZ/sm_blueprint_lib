@@ -39,9 +39,11 @@ the current folder instead.
        in game: it is. The line takes the color of whichever layer ends on top.
     8. Ruler: rows and columns of 1-block concrete blocks next to a sign in the small font
        (9 lines of 40 "8") and one in the normal font (5 lines of "8888"), to measure how
-       many blocks a grid cell and a line take. Measured: a cell is 0.261 block in the small
-       font and 0.420 in the normal one, a line 0.651 and 1.052 blocks (the small font is
-       0.62 of the normal one); both texts are centered on their sign.
+       many blocks a grid cell and a line take. Measured: a cell is 0.242 block in the small
+       font and 0.388 in the normal one, a line 0.600 and 0.963 blocks (the small font is
+       0.62 of the normal one); both texts are centered on their sign. The text is drawn 0.1
+       block in front of the sign, so it looks a bit bigger against the ruler than it is (the
+       first ruler was a block further back, and gave sizes 8% too big).
     9. Widths: ramp: the same lines for the 12 characters of GRID_RAMP. In game every right "|"
        lines up: all 12 are one cell wide, "$" included (it had only been measured in the font).
 
@@ -82,12 +84,12 @@ character counts: U+200B and U+FEFF are invisible but have no width, U+2060 is i
 is skipped like a space, U+200C, U+200D and U+034F show marks, and U+180E, U+2800 and U+3164
 show boxes. A picture is centered on its sign only if one of its lines is fully drawn.
 
-Character grid (measured in game): the font is proportional, with the widths of Noto Sans /
-Open Sans, but the digits, "+", "=" and the figure space U+2007 measured exactly the same
-width, 0.572 em. In
-those fonts "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥" share it too,
-so text made only of these characters is a true grid. A line is 1.41 em tall, so a grid cell
-is 2.49 times as tall as it is wide (measured with the ruler, in both fonts). Pictures use
+Character grid (measured in game): the font is Noto Sans Medium 2.000 at 48 px per em, with each
+width rounded to a whole px (the widths in "Widths" fit no other version, weight or size of it).
+It is proportional, but the digits, "+", "=" and the figure space U+2007 are exactly as
+wide, 27 px, and so are "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥", so
+text made only of these characters is a true grid. A line is 67 px tall, so a grid cell is 2.48
+times as tall as it is wide (measured with the ruler, in both fonts). Pictures use
 GRID_RAMP, 13 levels from blank to "8": each brightness gets the character whose ink (GRID_INK,
 from the font) is nearest.
 
@@ -111,7 +113,6 @@ SLICE_COLORS = [RED, "F06010", YELLOW, GREEN, BLUE, "8F2DD0"]  # red, orange, ye
 FLAGS = set(sys.argv[1:])
 
 SIGN_Z = 6           # height of the signs (labels go below them)
-LOGIC_Y = 3          # logic parts go behind the signs, on the ground
 
 
 # ---------------------------------------------------------------------------
@@ -147,11 +148,10 @@ class Builder:
         self.bp.add(switch)
         return switch
 
-    def animation(self, frames, x, z, frame_ticks, switch, label, logic_x, logic_width=6):
-        """Frames on Small signs in one spot, played by sm.sign_animation, with the logic on
-        the ground behind them and `switch` wired to its enable input."""
-        anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False,
-                              logic_pos=(logic_x, LOGIC_Y, 0), logic_width=logic_width)
+    def animation(self, frames, x, z, frame_ticks, switch, label):
+        """Frames on Small signs in one spot, played by sm.sign_animation (its logic is
+        glitch-welded behind them), with `switch` wired to its enable input."""
+        anim = sign_animation(self.bp, frames, (x, 0, z), frame_ticks, switch=False)
         connect(switch, anim.enable)
         # Repeated frames share their signs: count each sign once
         self.signs += list({builtins.id(s): s for frame in anim.frames for s in frame}.values())
@@ -328,10 +328,11 @@ def layers_blueprint():
     for x, text, label in ((146, "\n".join(["8" * 40] * 9), "Ruler: small"),
                            (170, "\n".join(["8888"] * 5), "Ruler: normal")):
         b.stack(x, SIGN_Z + 4, [(text, ORANGE)])
+        # In the layer of the sign, as a block fills y and a sign y - 1
         for i in range(-8, 12):  # a row under the text, centered on the sign
-            b.bp.add(ConcreteBlock1((x + i, 0, SIGN_Z - 1), "222222" if i % 2 else "EEEEEE", (1, 1, 1)))
+            b.bp.add(ConcreteBlock1((x + i, -1, SIGN_Z - 1), "222222" if i % 2 else "EEEEEE", (1, 1, 1)))
         for j in range(12):      # a column on the left, from the ground up
-            b.bp.add(ConcreteBlock1((x - 10, 0, SIGN_Z - 1 + j), "222222" if j % 2 else "EEEEEE", (1, 1, 1)))
+            b.bp.add(ConcreteBlock1((x - 10, -1, SIGN_Z - 1 + j), "222222" if j % 2 else "EEEEEE", (1, 1, 1)))
         b.label(x + 1.5, label)
 
     # 9. Widths of the ramp's characters
@@ -348,24 +349,23 @@ def animation_blueprint():
     background, frames = ball_frames()
     b.stack(0, SIGN_Z, [(background, ORANGE)])
     b.label(1.5, "Ball (switch)")
-    b.animation(frames, 0, SIGN_Z, 3, switch_next_to_label(1.5), "Ball, 3 ticks", logic_x=-2)
+    b.animation(frames, 0, SIGN_Z, 3, switch_next_to_label(1.5), "Ball, 3 ticks")
 
     # 2. Speed: counters 0-9 at 1, 2, 4 and 8 ticks per frame, one switch for all
     speed_switch = switch_next_to_label(30)
     for i, ticks in enumerate((1, 2, 4, 8)):
         x = 21 + i * 6
         b.sign(MediumDigitalSign, (x - 1, 0, 3), f"{ticks} tick" + ("s" if ticks > 1 else ""))
-        b.animation([str(n) for n in range(10)], x, SIGN_Z, ticks, speed_switch, f"Speed, {ticks} ticks",
-                    logic_x=x - 1, logic_width=5)
+        b.animation([str(n) for n in range(10)], x, SIGN_Z, ticks, speed_switch, f"Speed, {ticks} ticks")
     b.label(30, "Speed (switch)")
 
     # 3. Video: a sphere with a turning light
     b.label(57.5, "Video (switch)")
-    b.animation(video_frames(), 56, SIGN_Z + 2, 4, switch_next_to_label(57.5), "Video, 4 ticks", logic_x=52)
+    b.animation(video_frames(), 56, SIGN_Z + 2, 4, switch_next_to_label(57.5), "Video, 4 ticks")
 
     # 4. Grid video: the same video on the character grid
     b.label(79.5, "Grid vid (switch)")
-    b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks", logic_x=74)
+    b.animation(grid_video_frames(), 78, SIGN_Z + 2, 4, switch_next_to_label(79.5), "Grid video, 4 ticks")
     return b
 
 
@@ -384,10 +384,8 @@ def video_blueprint(path, cols=40, colors=None, seconds=None, black=None):
         print(f"  colors: {', '.join(palette)}")
     # High enough that the picture, centered on its sign, stays above the label
     z = 2 + math.ceil(rows * LINE_BLOCKS[font] / 2)
-    width = max(6, math.ceil(math.sqrt(2 * len(frames))))  # logic in a square behind the picture
     b.label(1.5, "Video (switch)")
-    b.animation(frames, 0, z, ticks, b.switch_next_to_label(1.5), f"Video, {ticks} ticks",
-                logic_x=round(1.5 - width / 2), logic_width=width)
+    b.animation(frames, 0, z, ticks, b.switch_next_to_label(1.5), f"Video, {ticks} ticks")
     return b
 
 

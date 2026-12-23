@@ -3,10 +3,14 @@ the game places a sign's text.
 
 What the game does with a sign's text (measured in game):
 
-- The font is proportional (Noto Sans / Open Sans widths), but the digits, "+", "=" and the
-  figure space U+2007 are exactly as wide, 0.572 em, and in those fonts "~^<>¬±×÷$¢£¤¥" share
-  that width too. Text made only of GRID_CHARS and blanks is a true grid of cells.
-- A line is 1.41 em tall, so a cell is CELL_ASPECT = 2.49 times as tall as it is wide.
+- The font is Noto Sans Medium 2.000 at 48 px per em, with the width of every character rounded
+  to a whole px. It is proportional, but the digits, "+", "=" and the figure space U+2007 are
+  exactly as wide, 27 px, and so are "~^<>¬±×÷$¢£¤¥". Text made only of GRID_CHARS and blanks is
+  a true grid of cells.
+- A line is 67 px tall, so a cell is CELL_ASPECT = 2.48 times as tall as it is wide.
+- Combining marks (U+0300-036F) take no width: they are drawn over the character before them.
+  The exception is U+0322, which takes 10 px: a character without width whose drawing starts right
+  at the pen gets the width of the drawing. SOLID_DOT and GRID_DOT, solid rectangles, use marks.
 - Lines are drawn left-aligned, in a block centered on the sign. The block is centered on the
   widest line measured *without its blank characters*: blanks count as zero width wherever they
   are (leading, trailing or in between). So a picture with blanks lands to the right of its
@@ -15,7 +19,8 @@ What the game does with a sign's text (measured in game):
   (with_full_line). No invisible character counts as drawn.
 - The font size depends on the full width: the normal font if the text fits the sign (for grid
   text, up to the sign's MAX_TEXT_LENGTH cells: 6, 11 or 18), else the small font, 0.62 of the
-  normal one. CELL_BLOCKS and LINE_BLOCKS give their sizes in blocks.
+  normal one. PX_BLOCKS, CELL_BLOCKS and LINE_BLOCKS give their sizes in blocks.
+- The text is drawn 0.1 block in front of the sign, so 1.1 blocks in front of a block behind it.
 - Every line counts for the height, empty ones included; the block is centered vertically.
 - Signs in the same spot draw all their texts. Where glyphs of different signs overlap, which
   one ends on top isn't predictable, so layers of one picture shouldn't overlap.
@@ -30,18 +35,19 @@ import math
 from bisect import bisect_right
 from functools import lru_cache
 
-__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID_INK", "CELL_EM", "LINE_EM",
-           "CELL_ASPECT", "CELL_BLOCKS", "LINE_BLOCKS", "is_grid_text", "grid_cells", "full_cells",
-           "measured_cells", "center_offset_cells", "grid_font", "align_grid", "with_full_line",
-           "brightness_to_grid", "image_to_grid", "image_to_color_layers", "animation_to_grid"]
+__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID_INK", "SOLID_DOT", "GRID_DOT",
+           "EM_PX", "CELL_PX", "LINE_PX", "CELL_EM", "LINE_EM", "CELL_ASPECT", "PX_BLOCKS", "CELL_BLOCKS",
+           "LINE_BLOCKS", "is_grid_text", "grid_cells", "full_cells", "measured_cells", "center_offset_cells",
+           "grid_font", "align_grid", "with_full_line", "brightness_to_grid", "image_to_grid",
+           "image_to_color_layers", "animation_to_grid"]
 
 FIGURE_SPACE = "\u2007"       # a blank exactly one cell wide
-PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (0.27 em)
+PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (13 px)
 # Characters as wide as a digit: the digits and + = ~ ¬ ÷ × ¤ $ measured in game, the rest
 # (^ < > ± ¢ £ ¥) from the font
 GRID_CHARS = "0123456789+=~^<>¬±×÷$¢£¤¥"
 # How much ink each grid character has, relative to "8" (the densest), measured from the font
-# (Noto Sans; Open Sans agrees within 0.013). A blank has none.
+# (Noto Sans Regular; Medium, the one in the game, agrees within 0.04). A blank has none.
 GRID_INK = {"~": 0.226, "¬": 0.288, "÷": 0.345, "^": 0.392, "+": 0.394, "=": 0.401, ">": 0.404,
             "<": 0.404, "×": 0.467, "1": 0.471, "¤": 0.576, "¢": 0.597, "±": 0.600, "7": 0.610,
             "2": 0.757, "3": 0.789, "5": 0.796, "4": 0.826, "£": 0.829, "¥": 0.839, "6": 0.886,
@@ -49,28 +55,51 @@ GRID_INK = {"~": 0.226, "¬": 0.288, "÷": 0.345, "^": 0.392, "+": 0.394, "=": 0
 # From blank to the densest glyph: 13 levels with distinct ink, as even as the characters allow.
 # The lightest glyph, "~", already has 23% of the ink of "8": nothing lighter is as wide.
 GRID_RAMP = FIGURE_SPACE + "~¬÷+×¤7249$8"
-CELL_EM = 0.572
-LINE_EM = 1.41
-CELL_ASPECT = 2.49
-# Measured with 1-block blocks next to signs (a block is 0.25 m)
-CELL_BLOCKS = {"small": 0.261, "normal": 0.420}  # width of a grid cell
-LINE_BLOCKS = {"small": 0.651, "normal": 1.052}  # height of a line
+def _dot(*parts):
+    """Text of (character, the combining marks over it, as the hex of their codes minus 0x300)."""
+    return "".join(char + "".join(chr(0x300 + mark) for mark in bytes.fromhex(marks)) for char, marks in parts)
 
-_CELL_WIDTH = {PUNCTUATION_SPACE: 0.476}  # every other grid character is 1 cell
+
+# Solid rectangles, the closest to a full block the font can draw (it has no "\u2588"): narrow letters
+# and fraction slashes, so narrow that they overlap, under 50 combining marks. They were chosen by a
+# search over the font, only among characters whose width was checked in game: one mark that takes
+# width is enough to make every dot wider. Any other should be checked before it goes in.
+# SOLID_DOT is the more solid one, for signs that draw a single dot: it covers 91% of 47x57 px, and as
+# text it is 56 px wide, not a whole number of cells. GRID_DOT is exactly two cells wide (54 px), so it
+# is grid text and several of them line up; it covers 90% of 46x57 px.
+SOLID_DOT = _dot(("l", "3812304C214B343F1B"), ("\u2044", "3B46384C214B123F"), ("\u2044", "38214B12374C30"),
+                 ("\u2044", "384B2112374C"), ("\u2044", "3F3B4B38214C1237"),
+                 ("\u2044", "383069214B5A4C372F12343F"), ("l", ""))
+GRID_DOT = _dot(("l", "383012053B3F4B214C341B"), ("\u2044", "3B384637214B69124C1B"), ("\u2018", "3830124B2134373F"),
+                ("\u2044", "38214B3B124C37"), ("\u2044", "3F3B38464C21354B05376934122F"), ("J", ""))
+EM_PX, CELL_PX, LINE_PX = 48, 27, 67  # the font's size, the width of a grid cell and the height of a line
+CELL_EM, LINE_EM, CELL_ASPECT = CELL_PX / EM_PX, LINE_PX / EM_PX, LINE_PX / CELL_PX
+# Size of a px in blocks (a block is 0.25 m), measured on screenshots with a camera fitted to blocks
+# next to the signs: an em is 0.43 blocks in the small font and 0.69 in the normal one
+PX_BLOCKS = {"small": 0.43 / EM_PX, "normal": 0.69 / EM_PX}
+CELL_BLOCKS = {font: CELL_PX * px for font, px in PX_BLOCKS.items()}  # 0.242 and 0.388: width of a grid cell
+LINE_BLOCKS = {font: LINE_PX * px for font, px in PX_BLOCKS.items()}  # 0.600 and 0.963: height of a line
+
+_CELL_WIDTH = {PUNCTUATION_SPACE: 13 / CELL_PX}  # every other grid character is 1 cell
 _BLACK = 0.1  # default brightness under which a picture's cell counts as black: left blank
 _SAME_COLOR = 64  # colors closer than this (at full brightness, 0-255 RGB) look the same on a sign
 
 
+def _plain(text):
+    """The text with each GRID_DOT as two grid characters, which are exactly as wide."""
+    return text.replace(GRID_DOT, "88")
+
+
 def is_grid_text(text: str) -> bool:
-    """True if every character is a grid character, a figure or punctuation space, a space
-    or a line break, so the text's widths can be counted in cells."""
-    return all(c in GRID_CHARS or c in (FIGURE_SPACE, PUNCTUATION_SPACE, " ", "\n") for c in text)
+    """True if it is made only of grid characters, GRID_DOTs, figure or punctuation spaces, spaces
+    and line breaks, so the text's widths can be counted in cells."""
+    return all(c in GRID_CHARS or c in (FIGURE_SPACE, PUNCTUATION_SPACE, " ", "\n") for c in _plain(text))
 
 
 def grid_cells(line: str) -> float:
     """Width of one line of grid text, in cells. A plain space counts as a figure space here;
-    it is narrower in game (0.45 cell), so pictures should use FIGURE_SPACE."""
-    return sum(_CELL_WIDTH.get(c, 1.0) for c in line)
+    it is narrower in game (0.44 cell), so pictures should use FIGURE_SPACE."""
+    return sum(_CELL_WIDTH.get(c, 1.0) for c in _plain(line))
 
 
 def full_cells(text: str) -> float:
@@ -81,7 +110,7 @@ def full_cells(text: str) -> float:
 def measured_cells(text: str) -> int:
     """Width the game centers a grid text on: its widest line counting drawn characters only
     (blanks count as zero width, wherever they are)."""
-    return max((sum(1 for c in line if not c.isspace()) for line in text.split("\n")), default=0)
+    return max((sum(1 for c in line if not c.isspace()) for line in _plain(text).split("\n")), default=0)
 
 
 def center_offset_cells(text: str) -> float:
@@ -121,8 +150,8 @@ def align_grid(texts: list[str]) -> tuple[list[str], float]:
         prefix = FIGURE_SPACE * whole + (PUNCTUATION_SPACE if half else "")
         lines = text.split("\n")
         shifted.append([prefix + line for line in lines] + [""] * (rows - len(lines)))
-    longest = max(len(line) for lines in shifted for line in lines)
-    aligned = ["\n".join(line + FIGURE_SPACE * (longest - len(line)) for line in lines) for lines in shifted]
+    longest = max(len(_plain(line)) for lines in shifted for line in lines)
+    aligned = ["\n".join(line + FIGURE_SPACE * (longest - len(_plain(line))) for line in lines) for lines in shifted]
     return aligned, (width - narrowest) / 2
 
 

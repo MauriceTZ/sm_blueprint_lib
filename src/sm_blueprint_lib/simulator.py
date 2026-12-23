@@ -8,6 +8,9 @@ Timing model (the same one the prebuilds assume):
 - A Timer set to (s, k) outputs, at tick t + s*40 + k + 1, its input at tick t. It is a
   delay line: several pulses can travel through it at once. The game only lets a Timer have
   one input, so a blueprint whose Timer has more is rejected with a ValueError.
+- The game removes connections that go both ways between two parts (A -> B and B -> A), so a
+  blueprint with them is rejected with a ValueError too. A part wired to itself is fine, and so
+  is a loop of 3 or more parts.
 - A gate with no inputs is off.
 - Any other part with outputs (Button, Switch, ...) is an external input: it stays off
   unless it is driven with set_input() / press().
@@ -88,6 +91,11 @@ class LogicSimulator:
         if crowded:
             raise ValueError(f"{len(crowded)} Timer(s) have more than one input (ids {crowded[:5]}); "
                              "Scrap Mechanic only allows one. Merge the signals with an OR gate first.")
+        links = {(pid, target) for pid, targets in self.children.items() for target in targets}
+        both_ways = sorted((a, b) for a, b in links if a < b and (b, a) in links)
+        if both_ways:
+            raise ValueError(f"{len(both_ways)} pair(s) of parts are connected both ways (ids {both_ways[:5]}); "
+                             "Scrap Mechanic removes those connections. Put another part in the loop.")
 
         self.tick = 0
         self._pending: dict[int, dict[int, bool]] = {}

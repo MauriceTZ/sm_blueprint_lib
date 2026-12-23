@@ -145,7 +145,9 @@ F = sm.FIGURE_SPACE
 sm.sign_animation(bp, [[("88" + F * 2, "D02525"), (F * 2 + "88", "0A3EE2")],
                        [(F * 2 + "88", "D02525"), ("88" + F * 2, "0A3EE2")]], pos=(0, 0, 6))
 ```
-For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` has 13 levels, from blank to the densest of them; a brightness gets the character whose ink is nearest, measured from the font in `sm.GRID_INK`, so pictures keep their brightness). A cell is 2.49 times as tall as it is wide.
+The logic is glitch-welded in one spot behind the signs, with `enable` and its switch within reach on the left; pass `doglitchweld=False` to put it in rows, one part per place.
+
+For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` has 13 levels, from blank to the densest of them; a brightness gets the character whose ink is nearest, measured from the font in `sm.GRID_INK`, so pictures keep their brightness). A cell is 2.48 times as tall as it is wide: 0.242 x 0.600 blocks in the small font and 0.388 x 0.963 in the normal one. `sm.GRID_DOT`, a solid rectangle exactly as wide as two cells, can be mixed with them.
 ```python
 text = sm.image_to_grid("picture.png", cols=40)               # needs Pillow
 layers = sm.image_to_color_layers("picture.png", cols=40, colors=6)
@@ -153,8 +155,38 @@ frames, ticks = sm.animation_to_grid("clip.gif", cols=40)     # frames and their
 sm.sign_animation(bp, frames, pos=(0, 0, 12), frame_ticks=ticks)
 ```
 `animation_to_grid` also reads videos (MP4, WebM, MOV...; needs PyAV: `pip install av`), since many "GIFs" online are really short videos in a loop. It samples the animation every `frame_ticks` ticks, so it plays at its real speed whatever its frame rate (a 30 fps video gives 2 ticks per frame, 20 per second; pass `frame_ticks=1` for 40); `start`, `duration` and `max_frames` take part of it. Frames that repeat, like a held frame, share their signs.
-Black is left blank, since the text is bright on the sign's dark screen: cells darker than `black` (0-1, 0.1 by default; `black=0` draws everything but pure black) get a blank. In color pictures, the colors are picked by hue from the cells that get drawn (brightness picks the character), so a black background takes none of them, and colors that look the same are merged; black in a given list of colors is dropped.
+Black is left blank, since the text is bright on the sign's dark screen: cells darker than `black` (0-1, 0.1 by default) get a blank. Under 0.113 a cell is blank anyway, as that is closer to nothing than to `~`, the lightest character; raise `black` to blank more. In color pictures, the colors are picked by hue from the cells that get drawn (brightness picks the character), so a black background takes none of them, and colors that look the same are merged; black in a given list of colors is dropped.
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
+
+#### Character screen of Digital Signs
+`sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) as solid rectangles placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.
+```python
+screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 18),
+                                  text=["Hola mundo!", "LCD 1602"], module="blue")
+# To write from your own circuit: connect each bit to the second gate of its pair (the lower one in game)
+sm.connect(code_bit_0, screen.char_input[0, 1])    # the character's code: 8 bits, bit 0 first
+sm.connect(index_bit_0, screen.index_input[0, 1])  # its position: 0 = top left, row by row
+sm.connect(write_signal, screen.write)             # a rising edge writes it
+sm.connect(cursor_signal, screen.cursor)           # shows a cursor at that position while it's on
+```
+`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 19 parts. The pins are the gates of the inputs, labeled D7-D0 (code), E (write), CUR (cursor) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks, or every 6 if they change 1 tick after `write` turns on.
+
+The cursor is a line right under the character at the position on `index_input`, whether it's being written or not. It shows while `cursor` is on, so a clock makes it blink. It goes on the blank row between lines of text, because in this font the letters stand on the last of their 8 rows (the first one is for accents), so it never covers a character. It takes a sign and a gate per position; `cursor=False` leaves it out.
+
+The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` puts the logic in a box behind the screen, one gate per block.
+
+- `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
+- `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
+- `charset` limits the characters it can show, to use fewer parts. For 16x2 characters, with the cursor (32 of the signs and 33 of the gates):
+
+| charset | signs per character | signs | gates |
+|---|---|---|---|
+| all 189 (default) | 40 + 1 | 1312 | 2921 |
+| ASCII | 35 + 1 | 1152 | 2534 |
+| A-Z and 0-9 | 27 + 1 | 896 | 1956 |
+| digits | 10 + 1 | 352 | 792 |
+
+Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--help` shows its options).
 
 #### Industrial Components
 ```python

@@ -143,26 +143,31 @@ class _BitReader:
         self.bit = (self.bit + 7) & ~7
 
     def raw(self, count: int) -> bytes:
-        return bytes(self.bits(8) for _ in range(count))
+        """`count` bytes, from the start of a byte (align() first)."""
+        start = self.bit >> 3
+        if start + count > len(self.data):
+            raise IndexError("the data ends in the middle of a string")
+        self.bit += 8 * count
+        return bytes(self.data[start:start + count])
 
 
 class _BitWriter:
     def __init__(self):
-        self.bits_out = []
+        self.value, self.size = 0, 0  # the bits so far, as one number, and how many
 
     def bits(self, value: int, count: int):
-        self.bits_out.extend((value >> (count - 1 - k)) & 1 for k in range(count))
+        self.value = self.value << count | value & ((1 << count) - 1)
+        self.size += count
 
     def align(self):
-        self.bits_out.extend([0] * (-len(self.bits_out) % 8))
+        self.bits(0, -self.size % 8)
 
     def raw(self, data: bytes):
-        for byte in data:
-            self.bits(byte, 8)
+        self.bits(int.from_bytes(data, "big"), 8 * len(data))
 
     def getvalue(self) -> bytes:
         self.align()
-        return bytes(int("".join(map(str, self.bits_out[k:k + 8])), 2) for k in range(0, len(self.bits_out), 8))
+        return self.value.to_bytes(self.size // 8, "big")
 
 
 # ---------------------------------------------------------------------------
