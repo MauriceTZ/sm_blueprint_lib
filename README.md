@@ -188,6 +188,29 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--help` shows its options).
 
+#### Small character screen of Digital Signs
+`sign_segment_screen` builds a screen whose characters are about the size of the ones of a sign's text, 0.23 x 0.43 blocks, with 2.2 to 3.2 times fewer parts than the dot matrix (A-Z and 0-9). A 16x2 one, with its bezel and pins, is 15x8 blocks. Each character is drawn with strokes, like on a 7-segment display with a few more: a stroke is one sign that shows one character of the font (a macron, a low line, a small l...) at one position, and 2 gates that hold it.
+```python
+screen = sm.sign_segment_screen(bp, ncols=16, nrows=2, pos=(0, 0, 10),
+                                text=["Hola mundo", "LCD 1602"], strokes=10)
+sm.connect(code_bit_0, screen.char_input[0, 1])    # the character's code: 7 bits (ASCII), bit 0 first
+sm.connect(index_bit_0, screen.index_input[0, 1])  # its position: 0 = top left, row by row
+sm.connect(write_signal, screen.write)             # a rising edge writes it
+```
+It is written like `sign_character_screen`, and with the same timing if the number of strokes is even: a write every 7 ticks, or every 6 if the code and the position change 1 tick after `write` turns on. If it is odd, 2 ticks more. Letters show as capitals, whatever the case. `strokes` trades parts for better letters:
+
+| strokes | parts per character | 16x2 with A-Z and 0-9 | letters |
+|---|---|---|---|
+| 8 | 25 | 875 | those of 7-segment displays; Z is the 2, 0 is the O and V a small u |
+| 9 | 28 | 973 | with a diagonal: V, Z and a slashed 0 |
+| 10 (default) | 31 | 1069 | with a center bar: I, M, T and W |
+| 11 | 34 | 1167 | with a leg: capital Q and R |
+| 12 | 37 | 1263 | with the other diagonal: capital N |
+
+The bezel, the board and the labels take 7 parts more. S is the 5 in all of them. `charset` sets the characters it can show, any of printable ASCII (`sm.SEGMENT_SHAPES`): digits alone take 7 strokes, most symbols none but those of the letters, and `. : ; ! < > \` one or two more. With only a few characters, such as `"01"`, each one gets its own sign, as the font draws it. `cursor=True` adds an input that shows two lines under the character at the position on `index_input`; `color`, `backlight`, `switches` and `doglitchweld` are as in `sign_character_screen`, and `module` is `"blue"` or `"green"`.
+
+`python test_sign_segment_screen.py` simulates writes and checks the layout; `python demo_sign_lcd_small.py` builds a 16x2 screen to try in game and a sample of the letters with each number of strokes (`--help` shows its options).
+
 #### Industrial Components
 ```python
 # Engines and wheels
