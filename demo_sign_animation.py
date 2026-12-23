@@ -84,9 +84,9 @@ character counts: U+200B and U+FEFF are invisible but have no width, U+2060 is i
 is skipped like a space, U+200C, U+200D and U+034F show marks, and U+180E, U+2800 and U+3164
 show boxes. A picture is centered on its sign only if one of its lines is fully drawn.
 
-Character grid (measured in game): the font is Noto Sans 2.000 at 48 px per em, with each width
-rounded to a whole px (the widths of the blanks in "Widths: spaces" fit no other version or
-size). It is proportional, but the digits, "+", "=" and the figure space U+2007 are exactly as
+Character grid (measured in game): the font is Noto Sans Medium 2.000 at 48 px per em, with each
+width rounded to a whole px (the widths in "Widths" fit no other version, weight or size of it).
+It is proportional, but the digits, "+", "=" and the figure space U+2007 are exactly as
 wide, 27 px, and so are "~", "^", "<", ">", "¬", "±", "×", "÷", "$", "¢", "£", "¤" and "¥", so
 text made only of these characters is a true grid. A line is 67 px tall, so a grid cell is 2.48
 times as tall as it is wide (measured with the ruler, in both fonts). Pictures use

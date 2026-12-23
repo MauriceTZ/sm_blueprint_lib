@@ -34,7 +34,8 @@ and white letters or a "green" one and black letters: a green board with mountin
 bezel and a row of pins. The bodies of the signs, which would show at the left end of the text,
 are inside the bezel, in the layer of the window: blanks at the start of every line push the text
 over it, right on its surface. The pins work: D7-D0 are the gates of the character's code, E is
-write and the A ones are the position's. Each pixel is a solid rectangle (sign_grid.SOLID_DOT).
+write and the A ones are the position's. Each pixel is a solid rectangle: sign_grid.SOLID_DOT, or
+GRID_DOT if some signs draw several.
 
 Layout. The logic is glitch-welded too (doglitchweld): every gate in one block out of sight,
 except the ones to write with, which stay within reach, one per block, with a Switch per bit and
@@ -57,8 +58,8 @@ from ...bases.parts.baseboundablepart import BaseBoundablePart
 from ...blueprint import Blueprint
 from ...parts import Button, LogicGate, SmallDigitalSign, Switch
 from ...pos import *
-from ...sign_grid import (CELL_PX, FIGURE_SPACE, LINE_BLOCKS, PUNCTUATION_SPACE, PX_BLOCKS, SOLID_DOT, align_grid,
-                          grid_cells, is_grid_text, measured_cells)
+from ...sign_grid import (CELL_PX, FIGURE_SPACE, GRID_DOT, LINE_BLOCKS, PUNCTUATION_SPACE, PX_BLOCKS, SOLID_DOT,
+                          align_grid, grid_cells, is_grid_text, measured_cells)
 from ...utils import _old_connect, get_bits_required, num_to_bit_list
 from .lcd_font import LCD_GLYPHS, lcd_glyph
 
@@ -71,7 +72,7 @@ _BLANK_PX = {FIGURE_SPACE: CELL_PX, PUNCTUATION_SPACE: 13, "\u2003": 48, "\u2002
 # Looks of an LCD 1602A module: the colors of its backlight and its letters
 MODULE_COLORS = {"blue": ("4142F9", "FFFFFF"), "green": ("C0E747", "000000")}
 _BOARD_COLOR, _BEZEL_COLOR, _PIN_COLOR = "03973C", "1B262D", "C8C8C8"
-_LETTER_PX = {"A": 31, "B": 31, "D": 35, "E": 27, "K": 30, "L": 25}  # widths of the pin labels' letters
+_LETTER_PX = {"A": 31, "B": 31, "D": 35, "E": 27, "K": 30, "L": 26}  # widths of the pin labels' letters
 
 
 # The 27 strokes that make A-Z and 0-9 (the minimum, from an exact set cover). Bit 5 * y + x of
@@ -136,11 +137,11 @@ def character_strokes(charset: str | None = None, single_pixels: bool = False) -
     return min((o for o in options if draws_all(o)), key=len)
 
 
-def dot_matrix_text(pixels, width: int, height: int, dot: str = SOLID_DOT, pitch: str = FIGURE_SPACE * 2) -> str:
+def dot_matrix_text(pixels, width: int, height: int, dot: str = GRID_DOT, pitch: str = FIGURE_SPACE * 2) -> str:
     """Text for a sign that shows dots at some pixels (x, y) of a width x height dot matrix, the
     top left one being (0, 0). `dot` is what draws a pixel, one or more characters, and `pitch`
     the blank text from one column to the next. Every text has `height` lines. Texts with one dot
-    each line up in one spot as they are. With more dots, use a dot of grid text (SOLID_DOT or
+    each line up in one spot as they are. With more dots, use a dot of grid text (GRID_DOT or
     GRID_CHARS) and a pitch of figure spaces, at least as many as the cells of the dot, which takes
     their place, and pass the texts through align_grid."""
     pixels = set(pixels)
@@ -310,11 +311,11 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         write, each under its gates and wired to them. Other parts can be wired to the same
         gates; leave the switches off then.
     dot, pitch: what draws a pixel, and the blanks from one column to the next. By default, a
-        solid rectangle exactly as wide as two figure spaces (54 px of the font), which make
-        pixels a bit taller than wide, like on a real 1602 LCD; a row of pixels is a line of text,
-        67 px. Use only the blanks in _BLANK_PX. Signs draw several pixels only with grid text for
-        the `dot` (SOLID_DOT or GRID_CHARS) and a `pitch` of figure spaces, as only then do the
-        dots line up.
+        solid rectangle (sign_grid.SOLID_DOT or GRID_DOT) every two figure spaces (54 px of the
+        font), which make pixels a bit taller than wide, like on a real 1602 LCD; a row of pixels
+        is a line of text, 67 px. Use only the blanks in _BLANK_PX. Signs draw several pixels only
+        with grid text for the `dot` (GRID_DOT or GRID_CHARS) and a `pitch` of figure spaces, as
+        only then do the dots line up.
     backdrop: without a module, color of the block right behind the text (None: no block, and
         the panel isn't attached to the signs).
     logic_pos: where the glitch-welded logic goes, or its lowest corner if it spreads (default:
@@ -329,7 +330,6 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         raise ValueError(f"{count} characters: a gate takes 255 connections, so at most 254 fit")
     if not pitch or set(pitch) - set(_BLANK_PX):
         raise ValueError(f"pitch must be made of these blanks: {sorted(map(hex, map(ord, _BLANK_PX)))}")
-    dot = dot or SOLID_DOT
     if module is not None and module not in MODULE_COLORS:
         raise ValueError(f"module must be one of {', '.join(MODULE_COLORS)} or None, got {module!r}")
     if module and panel_pos is not None:
@@ -340,10 +340,12 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     codes = sorted(LCD_GLYPHS) if charset is None else sorted({ord(c) for c in charset} & set(LCD_GLYPHS))
     if not codes:
         raise ValueError("charset has no character with something to draw")
-    on_grid = is_grid_text(dot) and not any(c.isspace() for c in dot) and set(pitch) == {FIGURE_SPACE} \
-        and grid_cells(dot) <= len(pitch)
+    side_by_side = dot or GRID_DOT  # what draws the pixels if some signs draw several
+    on_grid = is_grid_text(side_by_side) and not any(c.isspace() for c in side_by_side) \
+        and set(pitch) == {FIGURE_SPACE} and grid_cells(side_by_side) <= len(pitch)
     strokes = character_strokes("".join(map(chr, codes)), single_pixels=not on_grid)
     several = any(s & (s - 1) for s in strokes)
+    dot = side_by_side if several else dot or SOLID_DOT
     lines = text.split("\n") if isinstance(text, str) else list(text)
     shown = [[(lines[r][c] if r < len(lines) and c < len(lines[r]) else " ") for c in range(ncols)]
              for r in range(nrows)]

@@ -3,13 +3,14 @@ the game places a sign's text.
 
 What the game does with a sign's text (measured in game):
 
-- The font is Noto Sans 2.000 at 48 px per em, with the width of every character rounded to a
-  whole px. It is proportional, but the digits, "+", "=" and the figure space U+2007 are exactly
-  as wide, 27 px, and so are "~^<>¬±×÷$¢£¤¥". Text made only of GRID_CHARS and blanks is a true
-  grid of cells.
+- The font is Noto Sans Medium 2.000 at 48 px per em, with the width of every character rounded
+  to a whole px. It is proportional, but the digits, "+", "=" and the figure space U+2007 are
+  exactly as wide, 27 px, and so are "~^<>¬±×÷$¢£¤¥". Text made only of GRID_CHARS and blanks is
+  a true grid of cells.
 - A line is 67 px tall, so a cell is CELL_ASPECT = 2.48 times as tall as it is wide.
 - Combining marks (U+0300-036F) take no width: they are drawn over the character before them.
-  SOLID_DOT, a solid rectangle two cells wide, is made of them.
+  The exception is U+0322, which takes 10 px: a character without width whose drawing starts right
+  at the pen gets the width of the drawing. SOLID_DOT and GRID_DOT, solid rectangles, use marks.
 - Lines are drawn left-aligned, in a block centered on the sign. The block is centered on the
   widest line measured *without its blank characters*: blanks count as zero width wherever they
   are (leading, trailing or in between). So a picture with blanks lands to the right of its
@@ -34,11 +35,11 @@ import math
 from bisect import bisect_right
 from functools import lru_cache
 
-__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID_INK", "SOLID_DOT", "EM_PX",
-           "CELL_PX", "LINE_PX", "CELL_EM", "LINE_EM", "CELL_ASPECT", "PX_BLOCKS", "CELL_BLOCKS", "LINE_BLOCKS",
-           "is_grid_text", "grid_cells", "full_cells", "measured_cells", "center_offset_cells", "grid_font",
-           "align_grid", "with_full_line", "brightness_to_grid", "image_to_grid", "image_to_color_layers",
-           "animation_to_grid"]
+__all__ = ["FIGURE_SPACE", "PUNCTUATION_SPACE", "GRID_CHARS", "GRID_RAMP", "GRID_INK", "SOLID_DOT", "GRID_DOT",
+           "EM_PX", "CELL_PX", "LINE_PX", "CELL_EM", "LINE_EM", "CELL_ASPECT", "PX_BLOCKS", "CELL_BLOCKS",
+           "LINE_BLOCKS", "is_grid_text", "grid_cells", "full_cells", "measured_cells", "center_offset_cells",
+           "grid_font", "align_grid", "with_full_line", "brightness_to_grid", "image_to_grid",
+           "image_to_color_layers", "animation_to_grid"]
 
 FIGURE_SPACE = "\u2007"       # a blank exactly one cell wide
 PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (13 px)
@@ -46,7 +47,7 @@ PUNCTUATION_SPACE = "\u2008"  # a blank about half a cell wide (13 px)
 # (^ < > ± ¢ £ ¥) from the font
 GRID_CHARS = "0123456789+=~^<>¬±×÷$¢£¤¥"
 # How much ink each grid character has, relative to "8" (the densest), measured from the font
-# (Noto Sans; Open Sans agrees within 0.013). A blank has none.
+# (Noto Sans Regular; Medium, the one in the game, agrees within 0.04). A blank has none.
 GRID_INK = {"~": 0.226, "¬": 0.288, "÷": 0.345, "^": 0.392, "+": 0.394, "=": 0.401, ">": 0.404,
             "<": 0.404, "×": 0.467, "1": 0.471, "¤": 0.576, "¢": 0.597, "±": 0.600, "7": 0.610,
             "2": 0.757, "3": 0.789, "5": 0.796, "4": 0.826, "£": 0.829, "¥": 0.839, "6": 0.886,
@@ -54,14 +55,23 @@ GRID_INK = {"~": 0.226, "¬": 0.288, "÷": 0.345, "^": 0.392, "+": 0.394, "=": 0
 # From blank to the densest glyph: 13 levels with distinct ink, as even as the characters allow.
 # The lightest glyph, "~", already has 23% of the ink of "8": nothing lighter is as wide.
 GRID_RAMP = FIGURE_SPACE + "~¬÷+×¤7249$8"
-# A solid rectangle exactly two cells wide, the closest to a full block the font can draw (it has no
-# "\u2588"): "l", five fraction slashes, so narrow that they overlap, and "l", under 62 combining marks.
-# It covers 91% of a rectangle of 49x57 px, in a pair of cells of 54x67. Chosen by a search over the
-# font: the letters, of all those that add up to 54 px, and the marks (their code minus 0x300)
-SOLID_DOT = "".join(char + "".join(chr(0x300 + mark) for mark in bytes.fromhex(marks)) for char, marks in (
-    ("l", "384B123F4C223B35214634051B30"), ("\u2044", "382212464C4B3721"), ("\u2044", "38123F4B22374C462130"),
-    ("\u2044", "384B221221374C"), ("\u2044", "384B124C223721"), ("\u2044", "3F384C22214B341237053B692F6B3C35"),
-    ("l", "")))
+def _dot(*parts):
+    """Text of (character, the combining marks over it, as the hex of their codes minus 0x300)."""
+    return "".join(char + "".join(chr(0x300 + mark) for mark in bytes.fromhex(marks)) for char, marks in parts)
+
+
+# Solid rectangles, the closest to a full block the font can draw (it has no "\u2588"): narrow letters
+# and fraction slashes, so narrow that they overlap, under 50 combining marks. They were chosen by a
+# search over the font, only among characters whose width was checked in game: one mark that takes
+# width is enough to make every dot wider. Any other should be checked before it goes in.
+# SOLID_DOT is the more solid one, for signs that draw a single dot: it covers 91% of 47x57 px, and as
+# text it is 56 px wide, not a whole number of cells. GRID_DOT is exactly two cells wide (54 px), so it
+# is grid text and several of them line up; it covers 90% of 46x57 px.
+SOLID_DOT = _dot(("l", "3812304C214B343F1B"), ("\u2044", "3B46384C214B123F"), ("\u2044", "38214B12374C30"),
+                 ("\u2044", "384B2112374C"), ("\u2044", "3F3B4B38214C1237"),
+                 ("\u2044", "383069214B5A4C372F12343F"), ("l", ""))
+GRID_DOT = _dot(("l", "383012053B3F4B214C341B"), ("\u2044", "3B384637214B69124C1B"), ("\u2018", "3830124B2134373F"),
+                ("\u2044", "38214B3B124C37"), ("\u2044", "3F3B38464C21354B05376934122F"), ("J", ""))
 EM_PX, CELL_PX, LINE_PX = 48, 27, 67  # the font's size, the width of a grid cell and the height of a line
 CELL_EM, LINE_EM, CELL_ASPECT = CELL_PX / EM_PX, LINE_PX / EM_PX, LINE_PX / CELL_PX
 # Size of a px in blocks (a block is 0.25 m), measured on screenshots with a camera fitted to blocks
@@ -76,12 +86,12 @@ _SAME_COLOR = 64  # colors closer than this (at full brightness, 0-255 RGB) look
 
 
 def _plain(text):
-    """The text with each SOLID_DOT as two grid characters, which are exactly as wide."""
-    return text.replace(SOLID_DOT, "88")
+    """The text with each GRID_DOT as two grid characters, which are exactly as wide."""
+    return text.replace(GRID_DOT, "88")
 
 
 def is_grid_text(text: str) -> bool:
-    """True if it is made only of grid characters, SOLID_DOTs, figure or punctuation spaces, spaces
+    """True if it is made only of grid characters, GRID_DOTs, figure or punctuation spaces, spaces
     and line breaks, so the text's widths can be counted in cells."""
     return all(c in GRID_CHARS or c in (FIGURE_SPACE, PUNCTUATION_SPACE, " ", "\n") for c in _plain(text))
 

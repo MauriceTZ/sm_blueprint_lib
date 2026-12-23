@@ -147,7 +147,7 @@ sm.sign_animation(bp, [[("88" + F * 2, "D02525"), (F * 2 + "88", "0A3EE2")],
 ```
 The logic is glitch-welded in one spot behind the signs, with `enable` and its switch within reach on the left; pass `doglitchweld=False` to put it in rows, one part per place.
 
-For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` has 13 levels, from blank to the densest of them; a brightness gets the character whose ink is nearest, measured from the font in `sm.GRID_INK`, so pictures keep their brightness). A cell is 2.48 times as tall as it is wide: 0.242 x 0.600 blocks in the small font and 0.388 x 0.963 in the normal one. `sm.SOLID_DOT`, a solid rectangle exactly as wide as two cells, can be mixed with them.
+For pictures, `sign_grid` has a character grid: the digits, `+ = ~ ^ < > ¬ ± × ÷ $ ¢ £ ¤ ¥` and the figure space `sm.FIGURE_SPACE` (U+2007) all have the same width in game, so text made only of them lines up exactly (`sm.GRID_RAMP` has 13 levels, from blank to the densest of them; a brightness gets the character whose ink is nearest, measured from the font in `sm.GRID_INK`, so pictures keep their brightness). A cell is 2.48 times as tall as it is wide: 0.242 x 0.600 blocks in the small font and 0.388 x 0.963 in the normal one. `sm.GRID_DOT`, a solid rectangle exactly as wide as two cells, can be mixed with them.
 ```python
 text = sm.image_to_grid("picture.png", cols=40)               # needs Pillow
 layers = sm.image_to_color_layers("picture.png", cols=40, colors=6)
@@ -173,7 +173,7 @@ sm.connect(write_signal, screen.write)                # a rising edge writes it
 The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` spreads the logic behind the screen, one gate per block.
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
-- `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default, `sm.SOLID_DOT`, is a few narrow letters under combining marks, which take no width and overlap: they cover 91% of a rectangle two digits wide.
+- `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
 - `charset` limits the characters it can show, to use fewer parts. For 16x2 characters:
 
 | charset | signs per character | signs | gates |

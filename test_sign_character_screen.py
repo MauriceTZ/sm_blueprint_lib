@@ -10,6 +10,10 @@ from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_
 from builtins import id  # the library's * import hides it with a module
 
 FAILED = []
+# Widths in px measured in game. The marks take none; the font says the same of others, but U+0322 takes 10
+GAME_PX = {**_BLANK_PX, **_LETTER_PX, **dict.fromkeys("0123456789", 27), "l": 13, "J": 14, "\u2018": 9, "\u2044": 6, "\u00b6": 31,
+           **dict.fromkeys("\u0305\u0312\u031b\u0321\u032f\u0330\u0334\u0335\u0337\u0338\u033b\u033c\u033f\u0346\u034b\u034c\u035a"
+                           "\u0369\u036b", 0), "\u0322": 10}
 # (character code, pixel 5 * y + x) pairs for test_minimum
 PAIRS_ALL = [
     (33, 17), (34, 16), (39, 7), (40, 26), (45, 24), (46, 31), (47, 22), (61, 28), (62, 36), (76, 10),
@@ -70,17 +74,16 @@ def cells_of(part):
 
 
 def width_px(text):
-    """Width of a line of text in px of the font: combining marks have none."""
-    other = {**_BLANK_PX, **_LETTER_PX, "l": 12, "\u2044": 6, "\u00b6": 31}
-    return sum(0 if 0x300 <= ord(c) < 0x370 else other.get(c, 27) for c in text)
+    """Width of a line of text in px of the font. It only takes characters whose width was checked in game."""
+    return sum(GAME_PX[c] for c in text)
 
 
 def drawn_px(text, dot):
     """[(line, px)]: where the game draws each `dot` of a sign's text, from the sign's center to the
-    left of the dot. A text is centered on its widest line without its blanks, and its lines start there."""
+    middle of the dot. A text is centered on its widest line without its blanks, and its lines start there."""
     lines = text.split("\n")
     left = -max(width_px("".join(line.split())) for line in lines) / 2
-    return [(row, left + width_px(line[:at.start()])) for row, line in enumerate(lines)
+    return [(row, left + width_px(line[:at.start()]) + width_px(dot) / 2) for row, line in enumerate(lines)
             for at in re.finditer(re.escape(dot), line)]
 
 
@@ -128,12 +131,13 @@ def test_minimum():
 def test_texts():
     text = dot_matrix_text([(2, 1)], 5, 3, "#", FIGURE_SPACE * 2)
     check(text == "\n" + FIGURE_SPACE * 4 + "#" + FIGURE_SPACE * 4 + "\n", f"one dot: {text!r}")
-    marks = {c for c in SOLID_DOT if 0x300 <= ord(c) < 0x370}
-    check(set(SOLID_DOT) - marks == {"l", "\u2044"} and width_px(SOLID_DOT) == 54 and SOLID_DOT[0] == "l",
-          "the solid dot is as wide as two cells")
-    check(is_grid_text(SOLID_DOT + "8 ") and measured_cells(" " + SOLID_DOT * 3 + "\n8") == 6, "it counts as two cells")
-    texts, offset = align_grid([SOLID_DOT, "\n" + SOLID_DOT * 2])
-    check([drawn_px(t, SOLID_DOT) for t in texts] == [[(0, -27)], [(1, -27), (1, 27)]] and offset == 1, "align_grid with solid dots")
+    for name, dot, px in (("SOLID_DOT", SOLID_DOT, 56), ("GRID_DOT", GRID_DOT, 54)):
+        check(set(dot) <= set(GAME_PX), f"{name}: characters not checked in game: {set(dot) - set(GAME_PX)}")
+        check(width_px(dot) == px and dot[0].isalpha(), f"{name}: {width_px(dot)} px wide")
+    check(is_grid_text(GRID_DOT + "8 ") and measured_cells(" " + GRID_DOT * 3 + "\n8") == 6 and not is_grid_text(SOLID_DOT),
+          "GRID_DOT counts as two cells")
+    texts, offset = align_grid([GRID_DOT, "\n" + GRID_DOT * 2])
+    check([drawn_px(t, GRID_DOT) for t in texts] == [[(0, 0)], [(1, 0), (1, 54)]] and offset == 1, "align_grid with GRID_DOT")
     for px in [0, 5, 8, *range(20, 400)]:
         check(width_px(_blanks(px)) == px and not _blanks(px).strip(), f"{px} px of blanks")
     check(width_px(_blanks(19)) in (18, 20), "blanks as near as can be")
@@ -145,7 +149,7 @@ def test_texts():
             bp, screen, *_ = build(3, 2, charset=charset, module=module, dot=dot)
             origins, sizes = set(), set()
             for (r, c, n), s in ndenumerate(screen.signs):
-                drawn = drawn_px(s.text, dot or SOLID_DOT)
+                drawn = drawn_px(s.text, dot or (GRID_DOT if len(charset or "") in (10, 36) else SOLID_DOT))
                 want = sorted((r * 9 + y, 54 * (c * 6 + x)) for x, y in screen.strokes[n])
                 check(len(drawn) == len(want), f"{label}: a dot per pixel")
                 origins |= {(x - want_x, row - want_row) for (row, x), (want_row, want_x) in zip(drawn, want)}
@@ -254,7 +258,8 @@ def test_module():
         bp = Blueprint()
         screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset)
         window, sign = screen.backdrop, screen.signs[0, 0, 0]
-        first = sign.pos.x + 1.5 + (min(at for _, at in drawn_px(sign.text, SOLID_DOT)) - 54 * min(x for x, _ in screen.strokes[0])) * px
+        dots = drawn_px(sign.text, GRID_DOT if charset else SOLID_DOT)
+        first = sign.pos.x + 1.5 + (min(at for _, at in dots) - 54 * min(x for x, _ in screen.strokes[0]) - 27) * px
         left, right = first - window.pos.x, window.pos.x + window.bounds.x - (first + 54 * screen.size[0] * px)
         check(abs(left - right) < 0.02 and left > 3, f"{label}: {left:.2f} blocks left of the text, {right:.2f} right")
         up = window.pos.z + window.bounds.z - (sign.pos.z + 1) - screen.size[1] * line / 2

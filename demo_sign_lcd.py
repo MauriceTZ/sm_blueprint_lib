@@ -30,7 +30,9 @@ Seen in game with earlier versions:
 - The letters show although the bodies of their signs are inside the bezel, and writes land where
   they should.
 - Combining marks are drawn over the letter before them and take no width, so a dot can be nearly
-  solid (sign_grid.SOLID_DOT). Dots made of letters alone ("#", "88", "JJJJ") look thin.
+  solid (sign_grid.SOLID_DOT and GRID_DOT). Dots made of letters alone ("#", "88", "JJJJ") look thin.
+- One mark does take width in game, U+0322, although the font gives it none: with it, dots were twice
+  as wide as a column, so letters looked bold and the blank pixels between lines were lost.
 - Plastic is the smoothest block for the window: concrete shows brush strokes and pebbles, and
   metal, plaster, painted walls and spaceship blocks have drawings of their own. None of them glows
   at night but the small lamps of the path light; the letters do.
@@ -195,7 +197,7 @@ def main():
     if options.get("module", "blue") not in (None, *MODULE_COLORS):
         sys.exit(f"--module must be {', '.join(MODULE_COLORS)} or none")
     bp, screen, text = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2), charset, spread, **options)
-    check_texts(screen, options.get("dot", SOLID_DOT))
+    check_texts(screen, options.get("dot") or (GRID_DOT if any(len(s) > 1 for s in screen.strokes) else SOLID_DOT))
     check_layout(screen, spread)
     check_writes(bp, screen, text, charset)
     save("Sign LCD test", bp)
