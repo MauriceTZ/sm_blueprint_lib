@@ -183,7 +183,7 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 | A-Z and 0-9 | 27 | 864 | 1923 |
 | digits | 10 | 320 | 759 |
 
-Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game.
+Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--help` shows its options).
 
 #### Industrial Components
 ```python

@@ -2,16 +2,8 @@
 1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs, dressed as an LCD 1602A module.
 
 Run it from the repository root:
-    python demo_sign_lcd.py             -> blueprint "Sign LCD test", with any of these:
-        --module blue      blue backlight and white letters (the default), green with black
-                           letters, or none for a plain backdrop
-        --backlight Path_Light_Block    type of block of the window, by its name in SHAPEID
-        --color Red        color of the letters: a hex one (FF8800) or a paint gun one (Red,
-                           Light_Green...), or one per row (Red,Yellow)
-        --dot "88"         what draws each pixel, instead of the solid rectangle
-        --cols 16 --rows 2
-        --charset all      or ascii, alnum (A-Z, 0-9) or digits, which take fewer parts
-        --spread           the logic one gate per block behind the screen, instead of all in one
+    python demo_sign_lcd.py             -> blueprint "Sign LCD test"
+    python demo_sign_lcd.py --help      its options: look, size, colors...
 The blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
 
@@ -37,14 +29,14 @@ Seen in game with earlier versions:
   metal, plaster, painted walls and spaceship blocks have drawings of their own. None of them glows
   at night but the small lamps of the path light; the letters do.
 """
+import argparse
 import re
 import sys
+import textwrap
 from collections import Counter
 
 from src.sm_blueprint_lib import *
 
-ARGS = sys.argv[1:]
-FLAGS = {arg for arg in ARGS if arg.startswith("--")}
 ORANGE = "DF7F01"  # the signs' default color: shows the text cyan
 CHARSETS = {"all": None, "ascii": "".join(map(chr, range(33, 127))),
             "alnum": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "digits": "0123456789"}
@@ -53,34 +45,92 @@ MESSAGES = {"ascii": ["Hola mundo! 1602", "Carteles LCD :-)"], "alnum": ["HOLA M
 MESSAGE = ["Hola mundo! 1602", "Carteles LCD \u00e1\u00f1\u00b0"]
 
 
-def option(name, convert, default):
-    """The value given after `name` on the command line (e.g. --cols 16), or `default`."""
-    if name not in ARGS:
-        return default
-    i = ARGS.index(name)
-    if i + 1 == len(ARGS):
-        sys.exit(f"{name} needs a value")
-    return convert(ARGS[i + 1])
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+DESCRIPTION = """\
+Builds the blueprint "Sign LCD test": a character screen made of Digital Signs, dressed as an
+LCD 1602A module. It is saved into Scrap Mechanic's blueprint folder, over the last one."""
+HOW_TO = """\
+to write a character in game, with the switches below the pins:
+  1. set its code on D7-D0 (red), the highest bit on the left: "A" is 65, 01000001
+  2. set its position on the A pins (yellow): 0 is the top left one, and on a screen of 16
+     columns the second row starts at 16
+  3. press the button of E (white)
+
+examples:
+  python demo_sign_lcd.py --module green
+  python demo_sign_lcd.py --cols 20 --rows 4 --charset ascii
+  python demo_sign_lcd.py --color Red,Yellow --backlight Concrete_Block_1"""
+
+
+def command_line():
+    parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=HOW_TO,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--module", choices=[*MODULE_COLORS, "none"], default="blue",
+                        help="look: blue with white letters, green with black ones, or none for letters on a plain "
+                             "backdrop (default: %(default)s)")
+    parser.add_argument("--cols", type=size, default=16, metavar="N", help="characters per row (default: %(default)s)")
+    parser.add_argument("--rows", type=size, default=2, metavar="N", help="rows of characters (default: %(default)s)")
+    parser.add_argument("--charset", choices=CHARSETS, default="all",
+                        help="characters it can show: all the font has, ascii, alnum (A-Z and 0-9) or digits; the "
+                             "fewer they are, the fewer parts it takes (default: %(default)s)")
+    parser.add_argument("--color", type=letter_colors, metavar="COLOR",
+                        help="color of the letters: a hex one (FF8800), one of the paint gun (Red), or one per row "
+                             "(Red,Yellow); --color list shows the ones of the paint gun")
+    parser.add_argument("--backlight", type=block_type, metavar="BLOCK",
+                        help="type of block of the module's window (default: Plastic_Block); --backlight list shows "
+                             "them all")
+    parser.add_argument("--dot", metavar="TEXT",
+                        help="characters that draw each pixel, such as 88, instead of a solid rectangle")
+    parser.add_argument("--spread", action="store_true",
+                        help="put the logic one gate per block behind the screen, not glitch-welded in one block")
+    return parser
+
+
+def size(text):
+    """A number of columns or rows (--cols, --rows)."""
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number from 1 up")
+    return int(text)
+
+
+def show_names(names):
+    """Prints the names an option takes, and ends."""
+    print(textwrap.fill(", ".join(names), 100))
+    sys.exit()
 
 
 def letter_colors(value):
     """The colors given with --color: hex ones or names of PAINT_COLOR, split by commas."""
-    names = {name.lower(): color for name, color in vars(PAINT_COLOR).items() if not name.startswith("_")}
+    paint = {name: color for name, color in vars(PAINT_COLOR).items() if not name.startswith("_")}
+    if value == "list":
+        show_names(paint)
+    names = {name.lower(): color for name, color in paint.items()}
     colors = [names.get(c.strip().lower(), c.strip().lstrip("#")) for c in value.split(",")]
     wrong = [c for c in colors if not re.fullmatch("[0-9a-fA-F]{6}", c)]
     if wrong:
-        sys.exit(f"--color: {', '.join(map(repr, wrong))} is neither a hex color (FF8800) nor one of the paint "
-                 f"gun's: {', '.join(name for name in vars(PAINT_COLOR) if not name.startswith('_'))}")
+        raise argparse.ArgumentTypeError(f"{', '.join(map(repr, wrong))} is neither a hex color (FF8800) nor one of "
+                                         f"the paint gun (--color list shows them)")
     return colors
 
 
 def block_type(name):
     """The class of a block from its name in SHAPEID (--backlight)."""
-    found = SHAPEID.SHAPEID_TO_CLASS.get(getattr(SHAPEID, name, None))
-    if found is None or not issubclass(found, BaseBoundablePart):
-        sys.exit(f"--backlight: {name!r} is not a type of block, like Path_Light_Block or Plastic_Block")
-    return found
+    found = {key: SHAPEID.SHAPEID_TO_CLASS.get(uuid) for key, uuid in vars(SHAPEID).items() if isinstance(uuid, str)}
+    blocks = {key: part for key, part in found.items() if part and issubclass(part, BaseBoundablePart)}
+    if name == "list":
+        show_names(sorted(blocks))
+    by_name = {key.lower(): part for key, part in blocks.items()}
+    if name.lower() not in by_name:
+        raise argparse.ArgumentTypeError(f"{name!r} is not a type of block (--backlight list shows them)")
+    return by_name[name.lower()]
 
+
+# ---------------------------------------------------------------------------
+# Blueprint
+# ---------------------------------------------------------------------------
 
 def screen_blueprint(ncols, nrows, charset="all", spread=False, **options):
     message = MESSAGES.get(charset, MESSAGE)
@@ -122,12 +172,12 @@ def check_texts(screen, dot):
     texts = [s.text for s in screen.signs.flat]
     lines, spots = {t.count("\n") + 1 for t in texts}, {(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}
     assert lines == {screen.size[1]} and len(spots) == 1, f"texts with {lines} lines, signs in {len(spots)} spots"
-    print(f"  texts: {len(screen.strokes)} signs per character, all in one spot, with {screen.size[1]} lines and up to "
-          f"{max(map(len, texts))} characters")
+    print(f"  texts: {len(screen.strokes)} signs per character, all in one spot, with {screen.size[1]} lines and "
+          f"up to {max(map(len, texts))} characters")
 
 
 def check_layout(screen, spread):
-    """The gates to write with and the switches have a block each; the rest of the logic is in one, unless it spreads."""
+    """The gates to write with and the switches have a block each; the other gates share one, unless they spread."""
     panel = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
              *screen.char_switches, *screen.index_switches, screen.write_button]
     spots = Counter((p.pos.x, p.pos.y, p.pos.z) for p in panel + screen.logic)
@@ -186,20 +236,15 @@ def save(name, bp):
 
 
 def main():
-    charset = option("--charset", str, "all")
-    if charset not in CHARSETS:
-        sys.exit(f"--charset must be one of {', '.join(CHARSETS)}")
-    spread, options = "--spread" in FLAGS, {}
-    for name, convert in (("module", lambda look: None if look == "none" else look), ("backlight", block_type),
-                          ("color", letter_colors), ("dot", str)):
-        if f"--{name}" in FLAGS:
-            options[name] = option(f"--{name}", convert, None)
-    if options.get("module", "blue") not in (None, *MODULE_COLORS):
-        sys.exit(f"--module must be {', '.join(MODULE_COLORS)} or none")
-    bp, screen, text = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2), charset, spread, **options)
+    args = command_line().parse_args()
+    options = {"module": None if args.module == "none" else args.module}
+    for name in ("backlight", "color", "dot"):  # the library has its own defaults for these
+        if getattr(args, name):
+            options[name] = getattr(args, name)
+    bp, screen, text = screen_blueprint(args.cols, args.rows, args.charset, args.spread, **options)
     check_texts(screen, options.get("dot") or (GRID_DOT if any(len(s) > 1 for s in screen.strokes) else SOLID_DOT))
-    check_layout(screen, spread)
-    check_writes(bp, screen, text, charset)
+    check_layout(screen, args.spread)
+    check_writes(bp, screen, text, args.charset)
     save("Sign LCD test", bp)
 
 
