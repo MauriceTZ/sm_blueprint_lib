@@ -10,13 +10,15 @@ exists it is overwritten. If the folder can't be found, it is written to a json 
 "Sign LCD test": a 16x2 screen that starts with "Hola mundo! 1602" / "Carteles LCD áñ°". To write
 a character, on the switches below the pins: set its code on D7-D0 (red; "A" is 65, 01000001, so
 D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the bottom one), then
-press the button of E (white). It flickers for 4 ticks before its new shape. --no-switches leaves
-the switches and the button out, to write with your own circuit: each pin is two gates (E, one), and
-each bit goes to the lower one. A pin with nothing wired to it is a 0. The rest of the logic is in
-one block inside the bezel, or with --spread in a box behind the board, one gate per block.
+press the button of E (white). It flickers for 4 ticks before its new shape. CUR (cyan) shows the
+cursor, a line under the character at that position; --no-cursor leaves it out. --no-switches leaves
+the switches and the button out, to use your own circuit: each signal goes to the lower gate of its
+pin, and a pin with nothing wired to it is a 0. The rest of the logic is in one block inside the
+bezel, or with --spread in a box behind the board, one gate per block.
 
 What to look at: the letters should be solid, centered in the window and right on its surface, also
-seen from the side, and each label right over its pin.
+seen from the side, and each label right over its pin. The cursor should be as wide as a character,
+right under it, and follow the switches of the position.
 
 Seen in game with earlier versions:
 - The letters show although the bodies of their signs are inside the bezel, and writes land where
@@ -58,9 +60,11 @@ to write a character in game, with the switches below the pins:
   2. set its position on the A pins (yellow): 0 is the top left one, and on a screen of 16
      columns the second row starts at 16
   3. press the button of E (white)
-with --no-switches, wire your own circuit to the pins: each bit to the lower gate of its pin (one
-with nothing wired is a 0), and a write signal to the gate of E. Keep the code and the position for
-7 ticks from the moment it turns on.
+the switch of CUR (cyan) shows the cursor, a line under the character at that position. To make it
+blink, wire a clock to that pin.
+with --no-switches, wire your own circuit to the pins: each signal to the lower gate of its pin (one
+with nothing wired is a 0). The character is written when E turns on: keep the code and the position
+for 7 ticks from then.
 
 examples:
   python demo_sign_lcd.py --module green --no-switches
@@ -92,6 +96,8 @@ def command_line():
                              "one block")
     parser.add_argument("--no-switches", action="store_false", dest="switches",
                         help="leave out the switches and the button below the pins, to use your own circuit")
+    parser.add_argument("--no-cursor", action="store_false", dest="cursor",
+                        help="leave out the cursor and its pin, CUR; it takes a sign and a gate per character")
     return parser
 
 
@@ -155,19 +161,24 @@ def screen_blueprint(ncols, nrows, charset="all", spread=False, **options):
     if options.get("module", "blue") is None:
         # Labels under the panel, which ends in the switches or, without them, in the gates: Small
         # signs, 3x2 blocks (a module has its own)
-        lowest = [screen.char_input[-1, 1], screen.index_input[-1, 1], screen.write]
+        lowest = [screen.char_input[-1, 1], screen.index_input[-1, 1], screen.write, screen.cursor]
         if options.get("switches", True):
-            lowest = [screen.char_switches[-1], screen.index_switches[-1], screen.write_button]
-        char, index, write = (part.pos for part in lowest)
+            lowest = [screen.char_switches[-1], screen.index_switches[-1], screen.write_button, screen.cursor_switch]
+        char, index, write = (part.pos for part in lowest[:3])
         index_x = index.x + (len(screen.index_input) - 3) // 2
+        write_x = max(write.x - 1, index_x + 3)
         bp.add(SmallDigitalSign(char + (2, 0, -2), ORANGE, "char"),
                SmallDigitalSign((index_x, index.y, index.z - 2), ORANGE, "index"),
-               SmallDigitalSign((max(write.x - 1, index_x + 3), write.y, write.z - 2), ORANGE, "write"))
+               SmallDigitalSign((write_x, write.y, write.z - 2), ORANGE, "write"))
+        if screen.cursor:
+            cursor = lowest[3].pos
+            bp.add(SmallDigitalSign((max(cursor.x - 1, write_x + 3), cursor.y, cursor.z - 2), ORANGE, "cursor"))
 
     count = sum(1 for _ in bp.bodies[0].childs)
     gates = sum(1 for p in bp.bodies[0].childs if isinstance(p, LogicGate))
+    signs = screen.signs.size + (screen.cursor_signs.size if screen.cursor else 0)
     print(f"Sign LCD test: {ncols}x{nrows} characters, {screen.size[0]}x{screen.size[1]} pixels, "
-          f"{screen.signs.size} signs, {gates} gates, {count} parts")
+          f"{signs} signs, {gates} gates, {count} parts")
     return bp, screen, text
 
 
@@ -179,19 +190,20 @@ def check_texts(screen, dot):
     """Every sign draws the dots of its stroke, in as many lines as the rest."""
     signs = {n: {s.text.count(dot) for s in screen.signs[..., n].flat} for n in range(len(screen.strokes))}
     assert all(signs[n] == {len(stroke)} for n, stroke in enumerate(screen.strokes)), "a sign doesn't draw its stroke"
-    texts = [s.text for s in screen.signs.flat]
-    lines, spots = {t.count("\n") + 1 for t in texts}, {(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}
+    every, extra = list(screen.signs.flat), ""
+    if screen.cursor:
+        every, extra = every + list(screen.cursor_signs.flat), f" and {screen.cursor_signs.shape[2]} for the cursor"
+    texts = [s.text for s in every]
+    lines, spots = {t.count("\n") + 1 for t in texts}, {(s.pos.x, s.pos.y, s.pos.z) for s in every}
     assert lines == {screen.size[1]} and len(spots) == 1, f"texts with {lines} lines, signs in {len(spots)} spots"
-    print(f"  texts: {len(screen.strokes)} signs per character, all in one spot, with {screen.size[1]} lines and "
-          f"up to {max(map(len, texts))} characters")
+    print(f"  texts: {len(screen.strokes)} signs per character{extra}, all in one spot, with {screen.size[1]} lines "
+          f"and up to {max(map(len, texts))} characters")
 
 
 def check_layout(screen, spread):
-    """The gates to write with and the switches have a block each; the other gates share one, unless they spread."""
-    panel = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
-             *screen.char_switches, *screen.index_switches]
-    if screen.write_button is not None:
-        panel.append(screen.write_button)
+    """The gates of the inputs and the switches have a block each; the other gates share one, unless they spread."""
+    panel = [*screen.char_input.flat, *screen.index_input.flat, *screen.char_switches, *screen.index_switches]
+    panel += [p for p in (screen.write, screen.write_button, screen.cursor, screen.cursor_switch) if p]
     spots = Counter((p.pos.x, p.pos.y, p.pos.z) for p in panel + screen.logic)
     used = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
     assert all(spots[p.pos.x, p.pos.y, p.pos.z] == 1 for p in panel), "two input parts share a block"
@@ -199,26 +211,28 @@ def check_layout(screen, spread):
     print(f"  inputs: {len(panel)} parts, one per block; the other {len(screen.logic)} gates in {len(used)} block(s)")
 
 
-def what_writes(bp, screen):
-    """(blueprint to simulate, Switches of the code, of the position, Button). Without switches, others
-    are wired to the pins in a copy of the blueprint, so the one that is saved doesn't have them."""
+def controls(bp, screen):
+    """(blueprint to simulate, Switches of the code, of the position, Button, Switch of the cursor). Without
+    switches, others are wired to the pins in a copy of the blueprint, so the one that is saved doesn't have them."""
     if screen.write_button is not None:
-        return bp, screen.char_switches, screen.index_switches, screen.write_button
+        return bp, screen.char_switches, screen.index_switches, screen.write_button, screen.cursor_switch
     code, position = ([Switch((0, 0, 0), ORANGE) for _ in pins] for pins in (screen.char_input, screen.index_input))
-    button = Button((0, 0, 0), ORANGE)
+    button, cursor = Button((0, 0, 0), ORANGE), Switch((0, 0, 0), ORANGE)
     for switch, gates in zip(code + position, [*screen.char_input, *screen.index_input]):
         connect(switch, gates[1])
     connect(button, screen.write)
+    if screen.cursor:
+        connect(cursor, screen.cursor)
     copy = Blueprint()
-    copy.add(bp.bodies[0].childs, code, position, button)
-    return copy, code, position, button
+    copy.add(bp.bodies[0].childs, code, position, button, cursor)
+    return copy, code, position, button, cursor
 
 
 def check_writes(bp, screen, text, charset="all"):
     """Writes characters with switches and a button, then compares every pixel."""
     ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
     shown = [list(line.ljust(ncols)) for line in text]
-    tried, code, position, button = what_writes(bp, screen)
+    tried, code, position, button, _ = controls(bp, screen)
     sim = LogicSimulator(tried)
     t = 10
     count = ncols * nrows
@@ -245,6 +259,21 @@ def check_writes(bp, screen, text, charset="all"):
     print(f"  {len(writes)} writes simulated with {whose} switches and button: every pixel right")
 
 
+def check_cursor(bp, screen):
+    """Moves the cursor around, and turns it off."""
+    tried, _, position, _, cursor = controls(bp, screen)
+    sim, count, t = LogicSimulator(tried), screen.cursor_gates.size, 10
+    for index, on in ((0, True), (count - 1, True), (count // 2, True), (0, False)):
+        for b, switch in enumerate(position):
+            sim.set_input(switch, bool(index >> b & 1), t)
+        sim.set_input(cursor, on, t)
+        sim.run(until=t + 9)
+        shown = [k for k, gate in enumerate(screen.cursor_gates.flat) if sim.out[gate.controller.id]]
+        assert shown == [index] * on, f"cursor at {shown} with the position {index} and CUR {'on' if on else 'off'}"
+        t += 10
+    print("  cursor simulated: at the position while CUR is on, and nowhere while it's off")
+
+
 def save(name, bp):
     """Saves into the game's blueprint folder, or to a json file if it can't be found."""
     try:
@@ -266,7 +295,8 @@ def save(name, bp):
 
 def main():
     args = command_line().parse_args()
-    options = {"module": None if args.module == "none" else args.module, "switches": args.switches}
+    options = {"module": None if args.module == "none" else args.module, "switches": args.switches,
+               "cursor": args.cursor}
     for name in ("backlight", "color", "dot"):  # the library has its own defaults for these
         if getattr(args, name):
             options[name] = getattr(args, name)
@@ -274,6 +304,8 @@ def main():
     check_texts(screen, options.get("dot") or (GRID_DOT if any(len(s) > 1 for s in screen.strokes) else SOLID_DOT))
     check_layout(screen, args.spread)
     check_writes(bp, screen, text, args.charset)
+    if args.cursor:
+        check_cursor(bp, screen)
     save("Sign LCD test", bp)
 
 

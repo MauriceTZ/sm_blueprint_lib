@@ -36,22 +36,25 @@ def check(ok, what):
 
 
 def build(ncols=4, nrows=2, text="", charset=None, code_bits=8, **options):
-    """A screen and what writes on it: its own switches and button, or with switches=False, other
-    parts wired to the lower gates of its pins, except the ones of the code from code_bits on."""
+    """A screen and what drives its inputs (code, position, write, cursor): its own switches and button,
+    or with switches=False, other parts wired to the lower gates of its pins, except the ones of the
+    code from code_bits on."""
     bp = Blueprint()
     screen = sign_character_screen(bp, ncols, nrows, (0, 0, 10), text=text, charset=charset, **options)
-    chars, index, write = screen.char_switches, screen.index_switches, screen.write_button
+    chars, index, write, cursor = screen.char_switches, screen.index_switches, screen.write_button, screen.cursor_switch
     if not options.get("switches", True):
         chars = [Switch((-20 + b, -2, 0), "222222") for b in range(code_bits)]
         index = [Switch((-30 + b, -2, 0), "222222") for b in range(len(screen.index_input))]
-        write = Switch((-40, -2, 0), "222222")
-        bp.add(chars, index, write)
+        write, cursor = Switch((-40, -2, 0), "222222"), Switch((-42, -2, 0), "222222")
+        bp.add(chars, index, write, cursor)
         for b, switch in enumerate(chars):
             connect(switch, screen.char_input[b, 1])
         for b, switch in enumerate(index):
             connect(switch, screen.index_input[b, 1])
         connect(write, screen.write)
-    return bp, screen, chars, index, write
+        if screen.cursor:
+            connect(cursor, screen.cursor)
+    return bp, screen, chars, index, write, cursor
 
 
 def set_value(sim, switches, value, tick):
@@ -99,6 +102,11 @@ def wrong_pixels(sim, screen, shown):
                     on |= set(stroke)
             wrong += len(on ^ lit_pixels(shown[r][c]))
     return wrong
+
+
+def cursor_at(sim, screen):
+    """The positions (row, column) that show the cursor now."""
+    return {at for at, gate in ndenumerate(screen.cursor_gates) if sim.out[gate.controller.id]}
 
 
 def test_font():
@@ -154,12 +162,23 @@ def test_texts():
                 check(len(drawn) == len(want), f"{label}: a dot per pixel")
                 origins |= {(x - want_x, row - want_row) for (row, x), (want_row, want_x) in zip(drawn, want)}
                 sizes.add((s.text.count("\n") + 1, max(map(width_px, s.text.split("\n"))) > 6 * 27))
+            # The cursor: 5 dots right under the character, in one sign if they line up
+            for (r, c), _ in ndenumerate(screen.cursor_gates):
+                signs, wanted = screen.cursor_signs[r, c], sorted((r * 9 + 8, 54 * (c * 6 + x)) for x in range(5))
+                drawn = sorted(at for s in signs for at in drawn_px(s.text, dot or GRID_DOT))
+                check(len(drawn) == 5 and len(signs) == (5 if dot == "\u00b6\u00b6" else 1), f"{label}: a cursor of {len(drawn)} dots in {len(signs)} signs")
+                origins |= {(x - want_x, row - want_row) for (row, x), (want_row, want_x) in zip(drawn, wanted)}
+                sizes |= {(s.text.count("\n") + 1, max(map(width_px, s.text.split("\n"))) > 6 * 27) for s in signs}
             left = [x for x, _ in origins]  # half a cell is 13.5 px and the punctuation space 13
             check(max(left) - min(left) <= (0.5 if dot == "8" else 0) and {row for _, row in origins} == {0}, f"{label}: dots line up: {origins}")
             check(sizes == {(screen.size[1], True)}, f"{label}: as many lines as pixels, all in the small font: {sizes}")
-            check(len({(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}) == 1, "all the signs in one spot")
-    bp, screen, *_ = build(3, 2)
-    check(screen.size == (17, 17), f"size {screen.size}")
+            check(len({(s.pos.x, s.pos.y, s.pos.z) for s in [*screen.signs.flat, *screen.cursor_signs.flat]}) == 1, "all the signs in one spot")
+    sizes = [build(3, 2, cursor=cursor)[1].size for cursor in (True, False)]
+    check(sizes == [(17, 18), (17, 17)], f"sizes in pixels with a cursor and without it: {sizes}")
+    # Without a module, a text that fits a sign uses the normal font: as wide as the text with the cursor is
+    for cursor, columns in ((True, 0.242), (False, 0.388)):
+        found = sign_character_screen(Blueprint(), 1, 1, module=None, dot="8", pitch=FIGURE_SPACE, cursor=cursor).pixel_blocks[0]
+        check(abs(found - columns) < 0.001, f"1x1 with a pitch of one cell, cursor={cursor}: columns of {found:.3f} blocks")
 
 
 def test_parts():
@@ -168,33 +187,47 @@ def test_parts():
     kinds = Counter(type(p).__name__ for p in parts)
     count, bits = 8, len(screen.index_input)
     shared = 16 + 2 * bits + 9 + 40 + len(LCD_GLYPHS)
-    check(kinds["SmallDigitalSign"] == 40 * count + 1 and kinds["LogicGate"] == (2 * 40 + 2) * count + shared,
+    check(kinds["SmallDigitalSign"] == 41 * count + 1 and kinds["LogicGate"] == (2 * 40 + 3) * count + shared + 1,
           f"parts: {dict(kinds)}")
+    bp2, plain, *_ = build(4, 2, cursor=False)
+    less = kinds - Counter(type(p).__name__ for p in bp2.bodies[0].childs)
+    check(less == {"SmallDigitalSign": count, "LogicGate": count + 1, "Switch": 1, "PlasticBlock": 1}, f"the cursor takes {dict(less)}")
+    check([plain.cursor, plain.cursor_switch, plain.cursor_gates, plain.cursor_signs] == [None] * 4, "nothing of a cursor without it")
     inputs = Counter(target.id for p in parts for target in getattr(getattr(p, "controller", None), "controllers", None) or [])
     check(all(inputs[s.controller.id] == 1 for s in screen.signs.flat), "one input per sign")
-    check(kinds["PlasticBlock"] == 17, "17 blocks and the labels' sign make the module")
+    check(kinds["PlasticBlock"] == 18, "18 blocks and the labels' sign make the module")
     check(all(inputs[s.controller.id] == 1 and s.controller.id in {t.id for t in c.controller.controllers}
-              for s, c in zip(screen.signs.flat, screen.cells.flat)), "each sign driven by its cell")
-    check(kinds["Switch"] == 8 + bits and kinds["Button"] == 1, "a switch per bit and a button")
+              for s, c in [*zip(screen.signs.flat, screen.cells.flat), *zip(screen.cursor_signs.flat, screen.cursor_gates.flat)]),
+          "each sign driven by its cell, or by its cursor's gate")
+    check(kinds["Switch"] == 8 + bits + 1 and kinds["Button"] == 1, "a switch per bit and for the cursor, and a button")
     outputs = max(len(p.controller.controllers or []) for p in parts if hasattr(p, "controller"))
     check(outputs <= 255 and max(inputs.values()) <= 255, "255 connections per gate")
     LogicSimulator(bp)  # refuses parts connected both ways, which the game would disconnect
+    bp, screen, *_ = build(23, 11, charset="1")  # the most positions that fit, 253, and an odd number of strokes
+    outputs = max(len(p.controller.controllers or []) for p in bp.bodies[0].childs if hasattr(p, "controller"))
+    check(outputs == 255 and len(screen.strokes) == 1, f"253 positions: up to {outputs} connections per gate")
+    try:
+        sign_character_screen(Blueprint(), 127, 2, charset="1")
+        check(False, "254 positions were accepted")
+    except ValueError:
+        pass
 
 
 def test_layout():
-    for ncols, nrows, charset in ((16, 2, None), (1, 1, None), (2, 1, "0123456789"), (20, 4, "0123456789")):
-        for options in ({}, {"module": "green", "switches": False}, {"doglitchweld": False}, {"module": None},
-                        {"module": None, "doglitchweld": False}, {"module": None, "backdrop": None}):
+    every = ({}, {"module": "green", "switches": False}, {"doglitchweld": False}, {"module": None}, {"module": None, "doglitchweld": False},
+             {"module": None, "backdrop": None}, {"cursor": False}, {"module": None, "cursor": False})
+    for ncols, nrows, charset, count in ((16, 2, None, 8), (1, 1, None, 8), (2, 1, "0123456789", 8), (20, 4, "0123456789", 4)):
+        for options in every[:count]:
             label = f"{ncols}x{nrows} {charset or 'all'} {options}"
             bp = Blueprint()
             screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset, **options)
-            parts, module = bp.bodies[0].childs, options.get("module", "blue")
+            parts, module, cursor = bp.bodies[0].childs, options.get("module", "blue"), options.get("cursor", True)
             weld = options.get("doglitchweld", True)
             spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
             check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
             # Only the signs share blocks between them, and the glitch-welded logic; with a module
             # they are inside the bezel
-            piles = [list(screen.signs.flat)] + ([screen.logic] if weld else [])
+            piles = [[*screen.signs.flat, *(screen.cursor_signs.flat if cursor else [])]] + ([screen.logic] if weld else [])
             hidden = []
             if module:
                 bezel = set().union(*(cells_of(p) for p in screen.module if isinstance(p, PlasticBlock) and p.bounds.y == 2))
@@ -207,8 +240,8 @@ def test_layout():
             filled = Counter(cell for p in groups for cell in cells_of(p))
             check(max(filled.values()) == 1, f"{label}: parts overlap")
             # Every input gate, switch and button with nothing in front (towards -y), nor the text
-            reach = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
-                     *screen.char_switches, *screen.index_switches] + [screen.write_button] * bool(screen.write_button)
+            reach = [*screen.char_input.flat, *screen.index_input.flat, screen.write, *screen.char_switches, *screen.index_switches]
+            reach += [part for part in (screen.cursor, screen.write_button, screen.cursor_switch) if part]
             covered = [p for p in reach for x, y, z in cells_of(p) if any((x, j, z) in filled for j in range(y - 9, y))]
             check(not covered and not {id(p) for p in reach} & piled, f"{label}: {len(covered)} inputs out of reach")
             if module:
@@ -224,9 +257,13 @@ def test_layout():
             bits = [*zip(screen.char_input, screen.char_switches), *zip(screen.index_input, screen.index_switches)]
             check(all((n.pos.x, n.pos.z - 1) == (o.pos.x, o.pos.z) == (s.pos.x, s.pos.z + 1) for (n, o), s in bits),
                   f"{label}: each switch under its gates")
-            check(len(bits) == (0 if options.get("switches") is False else 8 + len(screen.index_input)), f"{label}: switches")
+            alone = [pair for pair in ((screen.write, screen.write_button), (screen.cursor, screen.cursor_switch)) if pair[1]]
+            check(all((g.pos.x, g.pos.z - 1) == (s.pos.x, s.pos.z) for g, s in alone), f"{label}: the button and the cursor's switch under their gates")
+            switches = options.get("switches", True)
+            check((len(bits), len(alone)) == ((8 + len(screen.index_input), 1 + cursor) if switches else (0, 0)), f"{label}: switches")
             code, index = ([o.pos.x for _, o in gates[::-1]] for gates in (screen.char_input, screen.index_input))
-            order = code + [screen.write.pos.x] + index if module else code + index + [screen.write.pos.x]
+            single = [screen.write.pos.x] + ([screen.cursor.pos.x] if cursor else [])
+            order = code + single + index if module else code + index + single
             check(order == sorted(set(order)), f"{label}: high bits on the left, in groups")
             if screen.backdrop:  # the text is drawn 0.1 block in front of the signs' cells
                 check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y - bool(module),
@@ -270,7 +307,7 @@ def test_module():
         # Each label over its pin, between the pin and the bezel
         [tags] = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
         *empty, names = tags.text.split("\n")
-        pins = {f"D{b}": o.pos.x for b, (_, o) in enumerate(screen.char_input)} | {"E": screen.write.pos.x} \
+        pins = {f"D{b}": o.pos.x for b, (_, o) in enumerate(screen.char_input)} | {"E": screen.write.pos.x, "CUR": screen.cursor.pos.x} \
             | {f"A{b}": o.pos.x for b, (_, o) in enumerate(screen.index_input)}
         at, found = tags.pos.x + 1.5 - width_px("".join(names.split())) / 2 * px, {}
         for word in re.findall(r"\s+|\S+", names):
@@ -292,7 +329,7 @@ def test_colors():
     for color, want in ((red, [[red] * 3] * 2), ((255, 0, 0), [[red] * 3] * 2), ([red, green], [[red] * 3, [green] * 3]),
                         ([(0, 255, 0), [red, blue, (0, 255, 0)]], [[green] * 3, [red, blue, green]])):
         bp, screen, *_ = build(3, 2, color=color)
-        got = [[{s.color for s in screen.signs[r, c]} for c in range(3)] for r in range(2)]
+        got = [[{s.color for s in [*screen.signs[r, c], *screen.cursor_signs[r, c]]} for c in range(3)] for r in range(2)]
         check(got == [[{c} for c in row] for row in want], f"color={color}: {got}")
         check(len(bp.bodies[0].childs) == len(build(3, 2)[0].bodies[0].childs), "colors take no extra parts")
     for wrong in ([red], [red, green, blue], [[red] * 2] * 2, [[red] * 3]):
@@ -323,11 +360,12 @@ def test_writes():
 
 
 def random_writes(charset, **options):
-    """Writes a character every 7 ticks, code and index set at the same tick as write."""
+    """Writes a character every 7 ticks, code and index set at the same tick as write, with the cursor on."""
     rng = random.Random(7)
-    bp, screen, chars, index, write = build(4, 2, ["12", "34"], charset, **options)
+    bp, screen, chars, index, write, cursor = build(4, 2, ["12", "34"], charset, **options)
     shown = [list("12  "), list("34  ")]
     sim = LogicSimulator(bp)
+    sim.set_input(cursor, True, 0)
     t = 5
     codes = (sorted(LCD_GLYPHS) if charset is None else list(map(ord, charset))) + [32, 0]
     for _ in range(40):
@@ -340,6 +378,7 @@ def random_writes(charset, **options):
         t += 7
     sim.run(until=t + 20)
     check(wrong_pixels(sim, screen, shown) == 0, f"{charset} {options}: 40 random writes, one every 7 ticks")
+    check(cursor_at(sim, screen) == {divmod(position, 4)}, f"{charset} {options}: the cursor under the last one written")
 
 
 def test_timing():
@@ -348,7 +387,7 @@ def test_timing():
 
 
 def one_write(switches):
-    bp, screen, chars, index, write = build(2, 1, "8b", switches=switches)
+    bp, screen, chars, index, write, _ = build(2, 1, "8b", switches=switches)
     sim = LogicSimulator(bp)
     set_value(sim, chars, ord("A"), 10)
     set_value(sim, index, 1, 10)
@@ -362,8 +401,38 @@ def one_write(switches):
     check(max(ticks) == 20, f"the character is there 10 ticks after write: {sorted(ticks)}")
 
 
+def test_cursor():
+    """It shows at the position on index_input while its input is on, and the characters don't change."""
+    for ncols, nrows, options in ((16, 2, {}), (5, 1, {"switches": False}), (3, 2, {"module": None, "doglitchweld": False}),
+                                  (2, 2, {"dot": "#"}), (1, 1, {})):
+        label = f"{ncols}x{nrows} {options}"
+        bp, screen, _, index, _, cursor = build(ncols, nrows, "8" * ncols, "0123456789", **options)
+        sim, count = LogicSimulator(bp), ncols * nrows
+        gates, cells = list(screen.cursor_gates.flat), [c.controller.id for c in screen.cells.flat]
+        sim.run(until=9)
+        check(not cursor_at(sim, screen), f"{label}: no cursor until its input is on")
+        sim.set_input(cursor, True, 10)
+        t, late = 20, 0
+        changes = sim.run(until=t, watch=cells)
+        check(cursor_at(sim, screen) == {(0, 0)}, f"{label}: the cursor at the position on the input, 0 at rest")
+        for position in [*range(count), count // 2, *range(count, 2 ** len(index))]:  # and the ones the screen doesn't have
+            set_value(sim, index, position, t)
+            moves = sim.run(until=t + 9, watch=gates + cells)
+            changes = {id_: changes[id_] + moves[id_] for id_ in cells}
+            late = max([late] + [tick - t for gate in gates for tick, _ in moves[gate.controller.id]])
+            check(cursor_at(sim, screen) == ({divmod(position, ncols)} if position < count else set()), f"{label}: the cursor at {position}")
+            t += 10
+        check(late <= 4, f"{label}: it takes {late} ticks to move")
+        set_value(sim, index, 0, t)
+        sim.set_input(cursor, False, t + 10)
+        last = sim.run(until=t + 13, watch=cells)
+        check(not cursor_at(sim, screen), f"{label}: no cursor once its input is off")
+        check(not any(changes[id_] + last[id_] for id_ in cells), f"{label}: a character changed")
+        check(wrong_pixels(sim, screen, ["8" * ncols] + [" " * ncols] * (nrows - 1)) == 0, f"{label}: the text stays")
+
+
 if __name__ == "__main__":
-    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_colors, test_initial_text, test_writes, test_timing):
+    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_colors, test_initial_text, test_writes, test_timing, test_cursor):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")

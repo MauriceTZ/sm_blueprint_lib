@@ -167,23 +167,26 @@ screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 18),
 sm.connect(code_bit_0, screen.char_input[0, 1])    # the character's code: 8 bits, bit 0 first
 sm.connect(index_bit_0, screen.index_input[0, 1])  # its position: 0 = top left, row by row
 sm.connect(write_signal, screen.write)             # a rising edge writes it
+sm.connect(cursor_signal, screen.cursor)           # shows a cursor at that position while it's on
 ```
-`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 18 parts. The pins are the gates to write with, labeled D7-D0 (code), E (write) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
+`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 19 parts. The pins are the gates of the inputs, labeled D7-D0 (code), E (write), CUR (cursor) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
+
+The cursor is a line right under the character at the position on `index_input`, whether it's being written or not. It shows while `cursor` is on, so a clock makes it blink. It goes on the blank row between lines of text, because in this font the letters stand on the last of their 8 rows (the first one is for accents), so it never covers a character. It takes a sign and a gate per position; `cursor=False` leaves it out.
 
 The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` puts the logic in a box behind the screen, one gate per block.
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
 - `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
-- `charset` limits the characters it can show, to use fewer parts. For 16x2 characters:
+- `charset` limits the characters it can show, to use fewer parts. For 16x2 characters, with the cursor (32 of the signs and 33 of the gates):
 
 | charset | signs per character | signs | gates |
 |---|---|---|---|
-| all 189 (default) | 40 | 1280 | 2888 |
-| ASCII | 35 | 1120 | 2501 |
-| A-Z and 0-9 | 27 | 864 | 1923 |
-| digits | 10 | 320 | 759 |
+| all 189 (default) | 40 + 1 | 1312 | 2921 |
+| ASCII | 35 + 1 | 1152 | 2534 |
+| A-Z and 0-9 | 27 + 1 | 896 | 1956 |
+| digits | 10 + 1 | 352 | 792 |
 
-Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--help` shows its options).
+Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--help` shows its options).
 
 #### Industrial Components
 ```python
