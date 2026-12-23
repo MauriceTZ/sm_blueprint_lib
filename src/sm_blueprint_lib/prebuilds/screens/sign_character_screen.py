@@ -32,8 +32,9 @@ For 16x2 with every character: 1280 signs and 2888 gates.
 Look. By default the screen is dressed as an LCD 1602A module (module), with a "blue" backlight
 and white letters or a "green" one and black letters: a green board with mounting holes, a black
 bezel and a row of pins. The bodies of the signs, which would show at the left end of the text,
-are inside the bezel: blanks at the start of every line push the text into the window. The pins
-work: D7-D0 are the gates of the character's code, E is write and the A ones are the position's.
+are inside the bezel, in the layer of the window: blanks at the start of every line push the text
+over it, right on its surface. The pins work: D7-D0 are the gates of the character's code, E is
+write and the A ones are the position's. Each pixel is a solid rectangle (sign_grid.SOLID_DOT).
 
 Layout. The logic is glitch-welded too (doglitchweld): every gate in one block out of sight,
 except the ones to write with, which stay within reach, one per block, with a Switch per bit and
@@ -47,30 +48,30 @@ Codes outside the charset write a blank.
 """
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 from numpy import ndarray
 
-from ...blocks import ConcreteBlock1
+from ...blocks import PlasticBlock
 from ...bases.parts.baseboundablepart import BaseBoundablePart
 from ...blueprint import Blueprint
 from ...parts import Button, LogicGate, SmallDigitalSign, Switch
 from ...pos import *
-from ...sign_grid import (CELL_BLOCKS, CELL_EM, FIGURE_SPACE, GRID_CHARS, LINE_BLOCKS,
-                          PUNCTUATION_SPACE, align_grid, measured_cells)
+from ...sign_grid import (CELL_PX, FIGURE_SPACE, LINE_BLOCKS, PUNCTUATION_SPACE, PX_BLOCKS, SOLID_DOT, align_grid,
+                          grid_cells, is_grid_text, measured_cells)
 from ...utils import _old_connect, get_bits_required, num_to_bit_list
 from .lcd_font import LCD_GLYPHS, lcd_glyph
 
 __all__ = ["MODULE_COLORS", "SignCharacterScreen", "character_strokes", "dot_matrix_text", "sign_character_screen"]
 
-# Widths of the blanks a pitch can be made of, in em (measured in game: the figure space is a
-# grid cell, the punctuation space 0.476 of one; the rest match the font)
-_BLANK_EM = {FIGURE_SPACE: CELL_EM, PUNCTUATION_SPACE: 0.272, "\u2003": 1.0, "\u2002": 0.5,
-             "\u2004": 0.333, "\u2005": 0.25, "\u2006": 0.167, "\u200a": 0.1, " ": 0.26}
+# Widths of the blanks, in px of the font (48 per em), measured in game
+_BLANK_PX = {FIGURE_SPACE: CELL_PX, PUNCTUATION_SPACE: 13, "\u2003": 48, "\u2002": 24, "\u2004": 16,
+             "\u2005": 12, " ": 12, "\u2009": 10, "\u2006": 8, "\u200a": 5}
 
 # Looks of an LCD 1602A module: the colors of its backlight and its letters
 MODULE_COLORS = {"blue": ("4142F9", "FFFFFF"), "green": ("C0E747", "000000")}
 _BOARD_COLOR, _BEZEL_COLOR, _PIN_COLOR = "03973C", "1B262D", "C8C8C8"
-_LETTER_EM = {"A": 0.639, "B": 0.65, "D": 0.73, "E": 0.556, "K": 0.619, "L": 0.524}  # of the pin labels
+_LETTER_PX = {"A": 31, "B": 31, "D": 35, "E": 27, "K": 30, "L": 25}  # widths of the pin labels' letters
 
 
 # The 27 strokes that make A-Z and 0-9 (the minimum, from an exact set cover). Bit 5 * y + x of
@@ -135,30 +136,31 @@ def character_strokes(charset: str | None = None, single_pixels: bool = False) -
     return min((o for o in options if draws_all(o)), key=len)
 
 
-def dot_matrix_text(pixels, width: int, height: int, dot: str = "88", pitch: str = FIGURE_SPACE * 2) -> str:
+def dot_matrix_text(pixels, width: int, height: int, dot: str = SOLID_DOT, pitch: str = FIGURE_SPACE * 2) -> str:
     """Text for a sign that shows dots at some pixels (x, y) of a width x height dot matrix, the
     top left one being (0, 0). `dot` is what draws a pixel, one or more characters, and `pitch`
     the blank text from one column to the next. Every text has `height` lines. Texts with one dot
-    each line up in one spot as they are. With more dots, use a dot of GRID_CHARS and a pitch of
-    figure spaces (each character of the dot takes the place of one), and pass the texts through
-    align_grid."""
+    each line up in one spot as they are. With more dots, use a dot of grid text (SOLID_DOT or
+    GRID_CHARS) and a pitch of figure spaces, at least as many as the cells of the dot, which takes
+    their place, and pass the texts through align_grid."""
     pixels = set(pixels)
     several = len(pixels) > 1
     lines = []
     for y in range(height):
         row = [x for x in range(width) if (x, y) in pixels]
         if several:
-            lines.append("".join(dot + pitch[len(dot):] if x in row else pitch for x in range(width)) if row else "")
+            lit = dot + pitch[int(grid_cells(dot)):]
+            lines.append("".join(lit if x in row else pitch for x in range(width)) if row else "")
         else:
             lines.append(pitch * row[0] + dot + pitch * (width - 1 - row[0]) if row else "")
     return "\n".join(lines)
 
 
 def _trimmed(text):
-    """The text without the blanks at the end of its lines, but for the first of the longest ones:
-    its width, which sets the size of the font, stays."""
+    """The grid text without the blanks at the end of its lines, but for the first of the longest
+    ones: its width, which sets the size of the font, stays."""
     lines = text.split("\n")
-    longest = max(range(len(lines)), key=lambda k: len(lines[k]))
+    longest = max(range(len(lines)), key=lambda k: grid_cells(lines[k]))
     return "\n".join(line if k == longest else line.rstrip() for k, line in enumerate(lines))
 
 
@@ -206,21 +208,29 @@ def _panel_spots(corner, bits):
     return columns(0, 8), columns(9, bits), corner + (10 + bits, 0, 2), corner + (10 + bits, 0, 1)
 
 
-def _blanks(em):
-    """Blank text `em` wide, or up to 0.1 less. Returns (text, its width)."""
-    text, left = "", em
-    for char, width in sorted(_BLANK_EM.items(), key=lambda blank: -blank[1]):
-        count = max(0, int(left / width + 1e-9))
-        text += char * count
-        left -= count * width
-    return text, em - left
+@lru_cache(maxsize=None)
+def _short_blanks():
+    """The shortest blank text of each width under 68 px that blanks can make: every one from 20 px on."""
+    texts = {0: ""}
+    for width in range(1, 68):
+        options = [texts[width - w] + blank for blank, w in _BLANK_PX.items() if width - w in texts]
+        if options:
+            texts[width] = min(options, key=len)
+    return texts
+
+
+def _blanks(px):
+    """Blank text `px` wide: exactly that from 20 px on, else the nearest it can be."""
+    px, texts = round(px), _short_blanks()
+    ems = max(0, (px - 20) // 48)
+    return "\u2003" * ems + texts[min(texts, key=lambda width: abs(width - (px - 48 * ems)))]
 
 
 def _lcd_module(pos, bits, text_width, text_height, backlight, backlight_color):
     """The parts that make a screen look like an LCD 1602A module, in its proportions (a 16x2 one is
-    71x32 blocks, for 80 x 36 mm), around a text of that size in blocks centered on a sign at pos.
-    Returns (window, other parts, bezel_bar, spots for _inputs), bezel_bar being the left bar of the
-    bezel: 3 blocks deep, and at least 3 wide, to hide a Small sign at pos.y next to the window."""
+    67x32 blocks, for 80 x 36 mm), around a text of that size in blocks centered on a sign at pos.
+    Returns (window, other parts, spots for _inputs). The left bar of the bezel, which ends at the
+    window, is at least 3 blocks wide and 2 deep, to hide a Small sign in the window's layer."""
     pins = ["BLK", "BLA"] + [f"D{b}" for b in reversed(range(8))] + ["E"] + [f"A{b}" for b in reversed(range(bits))]
     # Everything is centered on x = pos.x + 1.5 and z = pos.z + 1: odd widths and even heights
     win_w, win_h = math.ceil(text_width + 7) | 1, math.ceil((text_height + 2.6) / 2) * 2
@@ -229,51 +239,47 @@ def _lcd_module(pos, bits, text_width, text_height, backlight, backlight_color):
     bezel_x, bezel_z, bezel_w = win_x - bar, win_z - 4, win_w + 2 * bar
     board_x, board_z, board_w, board_h = bezel_x - 4, bezel_z - 5, bezel_w + 8, win_h + 18
 
-    # From the front: the bezel fills y - 2 to y, the signs' blocks y - 1, the window and the pins y,
-    # and the board y + 1
+    # From the front: the bezel fills y - 2 and y - 1, the window, the signs and the pins y - 1, and
+    # the board y. The text of the signs shows right in front of the window
     y = pos.y
-    window = backlight((win_x, y, win_z), backlight_color, (win_w, 1, win_h))
-    left_bar = ConcreteBlock1((bezel_x, y - 2, win_z), _BEZEL_COLOR, (bar, 3, win_h))
-    parts = [left_bar,
-             ConcreteBlock1((win_x + win_w, y - 2, win_z), _BEZEL_COLOR, (bar, 3, win_h)),
-             ConcreteBlock1((bezel_x, y - 2, bezel_z), _BEZEL_COLOR, (bezel_w, 3, 4)),
-             ConcreteBlock1((bezel_x, y - 2, win_z + win_h), _BEZEL_COLOR, (bezel_w, 3, 4))]
+    window = backlight((win_x, y - 1, win_z), backlight_color, (win_w, 1, win_h))
+    parts = [PlasticBlock((bezel_x, y - 2, win_z), _BEZEL_COLOR, (bar, 2, win_h)),
+             PlasticBlock((win_x + win_w, y - 2, win_z), _BEZEL_COLOR, (bar, 2, win_h)),
+             PlasticBlock((bezel_x, y - 2, bezel_z), _BEZEL_COLOR, (bezel_w, 2, 4)),
+             PlasticBlock((bezel_x, y - 2, win_z + win_h), _BEZEL_COLOR, (bezel_w, 2, 4))]
     # The board, with a 2x2 hole 1 block from each corner
     strips = [(0, 0, board_w, 1), (0, 3, board_w, board_h - 6), (0, board_h - 1, board_w, 1)]
     for z in (1, board_h - 3):
         strips += [(0, z, 1, 2), (3, z, board_w - 6, 2), (board_w - 1, z, 1, 2)]
-    parts += [ConcreteBlock1((board_x + x, y + 1, board_z + z), _BOARD_COLOR, (w, 1, h)) for x, z, w, h in strips]
+    parts += [PlasticBlock((board_x + x, y, board_z + z), _BOARD_COLOR, (w, 1, h)) for x, z, w, h in strips]
 
     # The pins, 1x2 blocks each and 2 apart, on the lower edge of the board to the right. Those of
     # the inputs are their gates, NOR over OR; E has one, so a block completes it
     pin_x = {pin: board_x + board_w - 7 - 2 * k for k, pin in enumerate(reversed(pins))}
-    parts += [ConcreteBlock1((pin_x[pin], y, board_z), _PIN_COLOR, (1, 1, 2)) for pin in ("BLK", "BLA")]
-    parts.append(ConcreteBlock1((pin_x["E"], y, board_z + 1), _PIN_COLOR, (1, 1, 1)))
+    parts += [PlasticBlock((pin_x[pin], y - 1, board_z), _PIN_COLOR, (1, 1, 2)) for pin in ("BLK", "BLA")]
+    parts.append(PlasticBlock((pin_x["E"], y - 1, board_z + 1), _PIN_COLOR, (1, 1, 1)))
     def spots(pin):
-        return [Pos(pin_x[pin], y + 1, board_z + row) for row in (1, 0, -1)]
+        return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0, -1)]
     _, write_spot, button_spot = spots("E")
     inputs = [spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], write_spot, button_spot
 
-    # Their labels, all in one sign inside the bezel's lower bar
-    em_blocks, line_blocks = CELL_BLOCKS["small"] / CELL_EM, LINE_BLOCKS["small"]
-    widths = [sum(_LETTER_EM.get(char, CELL_EM) for char in pin) for pin in pins]
-    edges = [(pin_x[pin] + 0.5) / em_blocks - width / 2 for pin, width in zip(pins, widths)]  # left ones, in em
-    text, end = "", edges[0]
-    for pin, width, edge in zip(pins, widths, edges):
-        gap, gap_width = _blanks(edge - end)
-        text += gap + pin
-        end += gap_width + width
-    center = (edges[0] + sum(widths) / 2) * em_blocks  # where the text is centered on its sign
-    sign_x = math.floor(center - 1.5)
-    lines_up = round(2 * (bezel_z + 2 - (board_z + 2.6)) / line_blocks)  # empty lines push it down
-    text = "\n" * lines_up + _blanks((center - 1.5 - sign_x) / em_blocks)[0] + text
-    parts.append(SmallDigitalSign((sign_x, y + 1, bezel_z + 1), "FFFFFF", text))
-    return window, parts, left_bar, inputs
+    # Their labels, all in one sign inside the bezel's lower bar. In px, from x = 0:
+    px, line = PX_BLOCKS["small"], LINE_BLOCKS["small"]
+    widths = [sum(_LETTER_PX.get(char, CELL_PX) for char in pin) for pin in pins]
+    edges = [round((pin_x[pin] + 0.5) / px - width / 2) for pin, width in zip(pins, widths)]  # left ones
+    names = "".join(_blanks(edge - end) + pin for pin, edge, end in
+                    zip(pins, edges, [edges[0]] + [edge + width for edge, width in zip(edges, widths)]))
+    center = (edges[0] + sum(widths) / 2) * px  # in blocks: where the game centers the text on its sign
+    sign_x = math.floor(center - 1.5 - 20 * px)
+    lines_up = round(2 * (bezel_z + 2 - (board_z + 2.8)) / line)  # empty lines push it down
+    parts.append(SmallDigitalSign((sign_x, y, bezel_z + 1), "FFFFFF",
+                                  "\n" * lines_up + _blanks((center - 1.5 - sign_x) / px) + names))
+    return window, parts, inputs
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
                           text: str | Sequence[str] = "", color: str | Sequence | None = None,
-                          module: str | None = "blue", backlight: type[BaseBoundablePart] = ConcreteBlock1,
+                          module: str | None = "blue", backlight: type[BaseBoundablePart] = PlasticBlock,
                           charset: str | None = None, doglitchweld: bool = True, switches: bool = True,
                           dot: str | None = None, pitch: str = FIGURE_SPACE * 2, backdrop: str | None = "222222",
                           logic_pos: Pos | Sequence | None = None,
@@ -289,10 +295,11 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         default, "DF7F01", shows cyan letters (the paint gun's orange is "DF7F00"). None: the
         module's, or cyan without one.
     module: dress it as an LCD 1602A module with a "blue" backlight (white letters) or a "green"
-        one (black letters). A 16x2 one is 71x32 blocks, and its pins are the gates to write
+        one (black letters). A 16x2 one is 67x32 blocks, and its pins are the gates to write
         with, D7-D0 for the code, E for write and A4-A0 for the position. None: a plain block
         behind the text.
-    backlight: the type of block of the module's window, such as PathLightBlock.
+    backlight: the type of block of the module's window. Plastic is the smoothest one; seen in
+        game, none of the others lights the window up at night.
     charset: the characters it can show, e.g. "0123456789"; None for all. A blank always can.
         The fewer characters, the fewer parts: signs per position are 40 with all of them, 35
         with ASCII, 27 with A-Z and 0-9, 10 with digits.
@@ -302,12 +309,12 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     switches: also make a Switch for each bit of the code and of the position, and a Button for
         write, each under its gates and wired to them. Other parts can be wired to the same
         gates; leave the switches off then.
-    dot, pitch: what draws a pixel, and the blanks from one column to the next. Two figure
-        spaces (1.14 em) make pixels a bit taller than wide, like on a real 1602 LCD; a line,
-        and so a row of pixels, is 1.42 em tall. Characters cover little of that: "#" a tenth,
-        "88", as wide as the pixel, a fifth, and "¶¶", the default, over a quarter. Use only the
-        blanks in _BLANK_EM. Signs draw several pixels only with a `dot` of GRID_CHARS and a
-        `pitch` of figure spaces, as only then do the dots line up; then the default is "88".
+    dot, pitch: what draws a pixel, and the blanks from one column to the next. By default, a
+        solid rectangle exactly as wide as two figure spaces (54 px of the font), which make
+        pixels a bit taller than wide, like on a real 1602 LCD; a row of pixels is a line of text,
+        67 px. Use only the blanks in _BLANK_PX. Signs draw several pixels only with grid text for
+        the `dot` (SOLID_DOT or GRID_CHARS) and a `pitch` of figure spaces, as only then do the
+        dots line up.
     backdrop: without a module, color of the block right behind the text (None: no block, and
         the panel isn't attached to the signs).
     logic_pos: where the glitch-welded logic goes, or its lowest corner if it spreads (default:
@@ -320,24 +327,23 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     width, height, count = 6 * ncols - 1, 9 * nrows - 1, ncols * nrows
     if count > 254:  # some shared gates connect to every position
         raise ValueError(f"{count} characters: a gate takes 255 connections, so at most 254 fit")
-    unknown = set(pitch) - set(_BLANK_EM)
-    if unknown or not pitch:
-        raise ValueError(f"pitch must be made of these blanks: {sorted(map(hex, map(ord, _BLANK_EM)))}")
+    if not pitch or set(pitch) - set(_BLANK_PX):
+        raise ValueError(f"pitch must be made of these blanks: {sorted(map(hex, map(ord, _BLANK_PX)))}")
+    dot = dot or SOLID_DOT
     if module is not None and module not in MODULE_COLORS:
         raise ValueError(f"module must be one of {', '.join(MODULE_COLORS)} or None, got {module!r}")
     if module and panel_pos is not None:
         raise ValueError("panel_pos is for screens without a module: the gates to write with are its pins")
-    pitch_em = sum(_BLANK_EM[c] for c in pitch)
+    pitch_px = sum(_BLANK_PX[c] for c in pitch)
     colors = _position_colors(color or (MODULE_COLORS[module][1] if module else "DF7F01"), ncols, nrows)
 
     codes = sorted(LCD_GLYPHS) if charset is None else sorted({ord(c) for c in charset} & set(LCD_GLYPHS))
     if not codes:
         raise ValueError("charset has no character with something to draw")
-    on_grid = (dot is None or set(dot) <= set(GRID_CHARS)) and set(pitch) == {FIGURE_SPACE} \
-        and len(dot or "88") <= len(pitch)
+    on_grid = is_grid_text(dot) and not any(c.isspace() for c in dot) and set(pitch) == {FIGURE_SPACE} \
+        and grid_cells(dot) <= len(pitch)
     strokes = character_strokes("".join(map(chr, codes)), single_pixels=not on_grid)
     several = any(s & (s - 1) for s in strokes)
-    dot = dot or ("88" if several else "¶¶")
     lines = text.split("\n") if isinstance(text, str) else list(text)
     shown = [[(lines[r][c] if r < len(lines) and c < len(lines[r]) else " ") for c in range(ncols)]
              for r in range(nrows)]
@@ -347,35 +353,36 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
 
     texts = [dot_matrix_text([(c * 6 + x, r * 9 + y) for x, y in _pixels(s)], width, height, dot, pitch)
              for r in range(nrows) for c in range(ncols) for s in strokes]
-    lead = 0.0  # from the signs' center to the first column's dot, in em
+    lead_px = 0  # from the signs' center to the middle of the first column's dot
     if several:
         texts = [_trimmed(t) for t in align_grid(texts)[0]]
-        lead = -(min(measured_cells(t) for t in texts) - len(dot)) / 2 * CELL_EM
-    full_em = (width - 1) * pitch_em + len(dot) * CELL_EM
-    font = "small" if module or full_em > SmallDigitalSign.MAX_TEXT_LENGTH * CELL_EM else "normal"
-    em_blocks, line_blocks = CELL_BLOCKS[font] / CELL_EM, LINE_BLOCKS[font]
+        lead_px = (measured_cells(dot) - min(measured_cells(t) for t in texts)) / 2 * CELL_PX
+    font = "small" if module or width * pitch_px > SmallDigitalSign.MAX_TEXT_LENGTH * CELL_PX else "normal"
+    column, row_height = pitch_px * PX_BLOCKS[font], LINE_BLOCKS[font]  # size of a pixel in blocks
 
     # A part at y fills the block at y - 1 (its default rotation) and a block at y fills y: the
-    # signs are at pos.y - 1, what is behind the text at pos.y and the logic further back
+    # signs are at pos.y - 1, what is behind them at pos.y and the logic, if it spreads, at pos.y + 1
     bits = get_bits_required(count)
     if module:
-        block, others, bar, spots = _lcd_module(pos, bits, width * pitch_em * em_blocks, height * line_blocks,
-                                                backlight, MODULE_COLORS[module][0])
+        block, others, spots = _lcd_module(pos, bits, width * column, height * row_height, backlight,
+                                           MODULE_COLORS[module][0])
         # The signs are inside the bezel, next to the window, and blanks at the start of every line
-        # push the text into it (they don't count when the game centers it)
+        # push the text over it (they don't count when the game centers it). It is so far that the
+        # font is always the small one, whatever the width of the text
         sign_pos = Pos(block.pos.x - 3, pos.y, pos.z)
-        first_x = block.pos.x + block.bounds.x / 2 - (width - 1) / 2 * pitch_em * em_blocks
-        push = FIGURE_SPACE * round((first_x - sign_pos.x - 1.5 - lead * em_blocks) / CELL_BLOCKS[font])
-        texts = ["\n".join(push + line if line else line for line in t.split("\n")) for t in texts]
-        weld_pos, spread_y = Pos(block.pos.x - 2, pos.y, pos.z + 3), 3  # in the core of the bezel
+        first_x = block.pos.x + block.bounds.x / 2 - (width - 1) / 2 * column
+        push = _blanks((first_x - sign_pos.x - 1.5) / PX_BLOCKS[font] - lead_px)
+        texts = ["\n".join((push + line).rstrip() for line in t.split("\n")) for t in texts]
+        weld_pos = Pos(block.pos.x - 2, pos.y, pos.z + 3)  # in the core of the bezel
     else:
         # Every text has its first column at the signs' center + lead: move the signs so that the
         # middle column is at pos
-        sign_pos = pos + (-round(((width - 1) * pitch_em / 2 + lead) * em_blocks), 0, 0)
+        lead = lead_px * PX_BLOCKS[font]
+        sign_pos = pos + (-round((width - 1) / 2 * column + lead), 0, 0)
         # The blocks behind the text and a margin of 1, wide enough for the panel hanging from them
-        first_x, center_z = sign_pos.x + 1.5 + lead * em_blocks, pos.z + 1
-        last_x, half_height = first_x + (width - 1) * pitch_em * em_blocks, height * line_blocks / 2
-        margin = pitch_em / 2 * em_blocks + 1
+        first_x, center_z = sign_pos.x + 1.5 + lead, pos.z + 1
+        last_x, half_height = first_x + (width - 1) * column, height * row_height / 2
+        margin = column / 2 + 1
         x0, x1 = math.floor(first_x - margin), math.ceil(last_x + margin)
         z0, z1 = math.floor(center_z - half_height - 1), math.ceil(center_z + half_height + 1)
         if panel_pos is None:
@@ -383,15 +390,15 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             panel_x = round((first_x + last_x - panel_width) / 2)
             x0, x1 = min(x0, panel_x), max(x1, panel_x + panel_width)
             panel_pos = (panel_x, pos.y + 1, z0 - 3)
-        block = ConcreteBlock1((x0, pos.y, z0), backdrop, (x1 - x0, 1, z1 - z0)) if backdrop else None
+        block = PlasticBlock((x0, pos.y, z0), backdrop, (x1 - x0, 1, z1 - z0)) if backdrop else None
         others, spots = [], _panel_spots(check_pos(panel_pos), bits)
-        weld_pos, spread_y = sign_pos + (1, 2 if backdrop else 1, 0), 2  # touching the backdrop or the signs
+        weld_pos = sign_pos + (1, 2 if backdrop else 1, 0)  # touching the backdrop or the signs
     char_input, index_input, write, char_switches, index_switches, write_button = _inputs(
         *spots, switches, paint=_PIN_COLOR if module else None)
     if logic_pos is not None:
         origin = check_pos(logic_pos)
     else:
-        origin = weld_pos if doglitchweld else pos + (1 - width // 2, spread_y, 1 - height // 2)
+        origin = weld_pos if doglitchweld else pos + (1 - width // 2, 2, 1 - height // 2)
 
     logic = []
 
@@ -475,4 +482,4 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             char_switches, index_switches, others] + [part for part in (write_button, block) if part])
     return SignCharacterScreen(signs, cells, [_pixels(s) for s in strokes], char_input, index_input, write,
                                char_switches, index_switches, write_button, logic, select, glyphs, block, others,
-                               (width, height), (pitch_em * em_blocks, line_blocks))
+                               (width, height), (column, row_height))

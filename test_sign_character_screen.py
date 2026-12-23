@@ -6,7 +6,7 @@ from collections import Counter
 from numpy import ndenumerate
 
 from src.sm_blueprint_lib import *
-from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_EM, _LETTER_EM
+from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_PX, _LETTER_PX, _blanks
 from builtins import id  # the library's * import hides it with a module
 
 FAILED = []
@@ -69,6 +69,21 @@ def cells_of(part):
     return {(x + i, y - 1, z + k) for i in range(int(part._box.x)) for k in range(int(part._box.y))}
 
 
+def width_px(text):
+    """Width of a line of text in px of the font: combining marks have none."""
+    other = {**_BLANK_PX, **_LETTER_PX, "l": 12, "\u2044": 6, "\u00b6": 31}
+    return sum(0 if 0x300 <= ord(c) < 0x370 else other.get(c, 27) for c in text)
+
+
+def drawn_px(text, dot):
+    """[(line, px)]: where the game draws each `dot` of a sign's text, from the sign's center to the
+    left of the dot. A text is centered on its widest line without its blanks, and its lines start there."""
+    lines = text.split("\n")
+    left = -max(width_px("".join(line.split())) for line in lines) / 2
+    return [(row, left + width_px(line[:at.start()])) for row, line in enumerate(lines)
+            for at in re.finditer(re.escape(dot), line)]
+
+
 def wrong_pixels(sim, screen, shown):
     """How many pixels differ from the characters in `shown` (rows of characters)."""
     nrows, ncols = screen.cells.shape[:2]
@@ -113,43 +128,34 @@ def test_minimum():
 def test_texts():
     text = dot_matrix_text([(2, 1)], 5, 3, "#", FIGURE_SPACE * 2)
     check(text == "\n" + FIGURE_SPACE * 4 + "#" + FIGURE_SPACE * 4 + "\n", f"one dot: {text!r}")
-    # Strokes of several dots, "88" each: with the game's centering rule, every character must be
-    # at its place
-    for charset in ("0123456789", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"):
+    marks = {c for c in SOLID_DOT if 0x300 <= ord(c) < 0x370}
+    check(set(SOLID_DOT) - marks == {"l", "\u2044"} and width_px(SOLID_DOT) == 54 and SOLID_DOT[0] == "l",
+          "the solid dot is as wide as two cells")
+    check(is_grid_text(SOLID_DOT + "8 ") and measured_cells(" " + SOLID_DOT * 3 + "\n8") == 6, "it counts as two cells")
+    texts, offset = align_grid([SOLID_DOT, "\n" + SOLID_DOT * 2])
+    check([drawn_px(t, SOLID_DOT) for t in texts] == [[(0, -27)], [(1, -27), (1, 27)]] and offset == 1, "align_grid with solid dots")
+    for px in [0, 5, 8, *range(20, 400)]:
+        check(width_px(_blanks(px)) == px and not _blanks(px).strip(), f"{px} px of blanks")
+    check(width_px(_blanks(19)) in (18, 20), "blanks as near as can be")
+    # With the game's centering rule, every dot of every stroke must be at its place
+    for charset, dot in ((None, None), (None, "\u00b6\u00b6"), ("0123456789", None), ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", None),
+                         ("0123456789", "88"), ("0123456789", "8")):
         for module in ("blue", None):
-            bp, screen, *_ = build(3, 2, charset=charset, module=module)
-            origins = set()
+            label = f"{charset} {dot} {module}"
+            bp, screen, *_ = build(3, 2, charset=charset, module=module, dot=dot)
+            origins, sizes = set(), set()
             for (r, c, n), s in ndenumerate(screen.signs):
-                lines = s.text.split("\n")
-                left = -max(sum(not ch.isspace() for ch in line) for line in lines) / 2  # in cells
-                drawn = []
-                for row, line in enumerate(lines):
-                    x = left
-                    for ch in line:
-                        if not ch.isspace():
-                            drawn.append((row, x))
-                        x += 0.5 if ch == PUNCTUATION_SPACE else 1
-                want = sorted((r * 9 + y, 2 * (c * 6 + x) + k) for x, y in screen.strokes[n] for k in range(2))
-                check(len(drawn) == len(want), "two characters per pixel")
+                drawn = drawn_px(s.text, dot or SOLID_DOT)
+                want = sorted((r * 9 + y, 54 * (c * 6 + x)) for x, y in screen.strokes[n])
+                check(len(drawn) == len(want), f"{label}: a dot per pixel")
                 origins |= {(x - want_x, row - want_row) for (row, x), (want_row, want_x) in zip(drawn, want)}
-            check(len(origins) == 1 and next(iter(origins))[1] == 0, f"dots line up: {origins}")
-            check(len({(t.count("\n"), max(map(len, t.split("\n")))) for t in (s.text for s in screen.signs.flat)}) == 1,
-                  "same lines and width")
+                sizes.add((s.text.count("\n") + 1, max(map(width_px, s.text.split("\n"))) > 6 * 27))
+            left = [x for x, _ in origins]  # half a cell is 13.5 px and the punctuation space 13
+            check(max(left) - min(left) <= (0.5 if dot == "8" else 0) and {row for _, row in origins} == {0}, f"{label}: dots line up: {origins}")
+            check(sizes == {(screen.size[1], True)}, f"{label}: as many lines as pixels, all in the small font: {sizes}")
+            check(len({(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}) == 1, "all the signs in one spot")
     bp, screen, *_ = build(3, 2)
-    width, height = screen.size
-    check((width, height) == (17, 17), f"size {screen.size}")
-    spots = {(s.pos.x, s.pos.y, s.pos.z) for s in screen.signs.flat}
-    check(len(spots) == 1, "all the signs in one spot")
-    push = len(screen.signs[0, 0, 0].text.split("\n")[0]) - len(screen.signs[0, 0, 0].text.split("\n")[0].lstrip())
-    for r, c, n in [(0, 0, 0), (1, 2, 39), (0, 1, 17)]:
-        lines = screen.signs[r, c, n].text.split("\n")
-        row = next(i for i, line in enumerate(lines) if line.strip())
-        column = len(lines[row]) - len(lines[row].lstrip()) - push
-        [(x, y)] = screen.strokes[n]
-        check(len(lines) == height and row == r * 9 + y and column == 2 * (c * 6 + x),
-              f"stroke {(r, c, n)} drawn at line {row}, after {column} blanks")
-    check(len({max(map(len, s.text.split("\n"))) for s in screen.signs.flat}) == 1, "the same full width for all")
-    check({"".join(s.text.split()) for s in screen.signs.flat} == {"\u00b6\u00b6"}, "one pixel each")
+    check(screen.size == (17, 17), f"size {screen.size}")
 
 
 def test_parts():
@@ -162,7 +168,7 @@ def test_parts():
           f"parts: {dict(kinds)}")
     inputs = Counter(target.id for p in parts for target in getattr(getattr(p, "controller", None), "controllers", None) or [])
     check(all(inputs[s.controller.id] == 1 for s in screen.signs.flat), "one input per sign")
-    check(kinds["ConcreteBlock1"] == 17, "17 blocks and the labels' sign make the module")
+    check(kinds["PlasticBlock"] == 17, "17 blocks and the labels' sign make the module")
     check(all(inputs[s.controller.id] == 1 and s.controller.id in {t.id for t in c.controller.controllers}
               for s, c in zip(screen.signs.flat, screen.cells.flat)), "each sign driven by its cell")
     check(kinds["Switch"] == 8 + bits and kinds["Button"] == 1, "a switch per bit and a button")
@@ -187,7 +193,7 @@ def test_layout():
             piles = [list(screen.signs.flat)] + ([screen.logic] if weld else [])
             hidden = []
             if module:
-                bezel = set().union(*(cells_of(p) for p in screen.module if isinstance(p, ConcreteBlock1) and p.bounds.y == 3))
+                bezel = set().union(*(cells_of(p) for p in screen.module if isinstance(p, PlasticBlock) and p.bounds.y == 2))
                 piles.append([p for p in screen.module if isinstance(p, SmallDigitalSign)])
                 hidden = [pile[0] for pile in piles]
                 check(all(cells_of(p) | {(x, y - 1, z) for x, y, z in cells_of(p)} <= bezel for p in hidden),
@@ -204,7 +210,7 @@ def test_layout():
             if module:
                 check(not [cell for cell in cells_of(screen.backdrop) if any((cell[0], j, cell[2]) in filled for j in range(cell[1] - 9, cell[1]))],
                       f"{label}: something in front of the window")
-                board = set().union(*(cells_of(p) for p in screen.module if isinstance(p, ConcreteBlock1) and p.pos.y == 6))
+                board = set().union(*(cells_of(p) for p in screen.module if isinstance(p, PlasticBlock) and p.pos.y == 5))
                 (x0, x1), (z0, z1) = ((min(c[i] for c in board), max(c[i] for c in board)) for i in (0, 2))
                 holes = {(x, z) for x in (x0 + 1, x0 + 2, x1 - 2, x1 - 1) for z in (z0 + 1, z0 + 2, z1 - 2, z1 - 1)}
                 check(len(board) == (x1 - x0 + 1) * (z1 - z0 + 1) - 16, f"{label}: the board has {len(board)} blocks")
@@ -216,8 +222,9 @@ def test_layout():
             code, index = ([o.pos.x for _, o in gates[::-1]] for gates in (screen.char_input, screen.index_input))
             order = code + [screen.write.pos.x] + index if module else code + index + [screen.write.pos.x]
             check(order == sorted(set(order)), f"{label}: high bits on the left, in groups")
-            if screen.backdrop:
-                check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y, f"{label}: the backdrop touches the signs' back")
+            if screen.backdrop:  # the text is drawn 0.1 block in front of the signs' cells
+                check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y - bool(module),
+                      f"{label}: the window is in the layer of the signs, and a plain backdrop right behind them")
             if screen.backdrop and weld:  # all in one piece
                 seen, todo = set(), [next(iter(filled))]
                 while todo:
@@ -238,47 +245,37 @@ def test_layout():
 
 
 def test_module():
-    """Where the game puts the letters and the pin labels, in blocks, from the centering rule: a text
-    is centered on its sign without counting blanks, and its lines start there."""
-    em, line = CELL_BLOCKS["small"] / CELL_EM, LINE_BLOCKS["small"]
-    def blank(text):
-        return sum(_BLANK_EM[ch] for ch in text if ch.isspace()) * em
+    """Where the game puts the letters and the pin labels, in blocks, from the centering rule."""
+    px, line = PX_BLOCKS["small"], LINE_BLOCKS["small"]
+    sizes = [round(size[font], 3) for font in ("small", "normal") for size in (CELL_BLOCKS, LINE_BLOCKS)]
+    check(sizes == [0.242, 0.600, 0.388, 0.963], f"sizes measured on screenshots of the game: {sizes}")
     for ncols, nrows, charset in ((16, 2, None), (1, 1, None), (5, 1, "0123456789"), (20, 4, None)):
         label = f"{ncols}x{nrows} {charset or 'all'}"
         bp = Blueprint()
         screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset)
         window, sign = screen.backdrop, screen.signs[0, 0, 0]
-        # The first column's middle: for one pixel per sign, the sign's center plus the blanks before
-        if charset is None:
-            (x, y), text = screen.strokes[0][0], sign.text.split("\n")
-            first = sign.pos.x + 1.5 + blank(text[y].split("\u00b6")[0]) - x * screen.pixel_blocks[0]
-        else:
-            narrow = min(screen.signs.flat, key=lambda s: measured_cells(s.text))
-            pushed = min(len(line) - len(line.lstrip(FIGURE_SPACE)) for s in screen.signs[:, 0].flat for line in s.text.split("\n") if line)
-            first = sign.pos.x + 1.5 + (pushed + 1 - measured_cells(narrow.text) / 2) * CELL_BLOCKS["small"]
-        left = first - window.pos.x
-        right = window.pos.x + window.bounds.x - (first + (screen.size[0] - 1) * screen.pixel_blocks[0])
-        check(abs(left - right) < 0.6 and left > 2, f"{label}: {left:.2f} blocks left of the text, {right:.2f} right")
+        first = sign.pos.x + 1.5 + (min(at for _, at in drawn_px(sign.text, SOLID_DOT)) - 54 * min(x for x, _ in screen.strokes[0])) * px
+        left, right = first - window.pos.x, window.pos.x + window.bounds.x - (first + 54 * screen.size[0] * px)
+        check(abs(left - right) < 0.02 and left > 3, f"{label}: {left:.2f} blocks left of the text, {right:.2f} right")
         up = window.pos.z + window.bounds.z - (sign.pos.z + 1) - screen.size[1] * line / 2
         down = sign.pos.z + 1 - window.pos.z - screen.size[1] * line / 2
         check(abs(up - down) < 0.01 and up > 1, f"{label}: {up:.2f} blocks above the text, {down:.2f} below")
         # Each label over its pin, between the pin and the bezel
         [tags] = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
         *empty, names = tags.text.split("\n")
-        size = lambda t: sum(_LETTER_EM.get(ch, CELL_EM) for ch in t if not ch.isspace()) * em
         pins = {f"D{b}": o.pos.x for b, (_, o) in enumerate(screen.char_input)} | {"E": screen.write.pos.x} \
             | {f"A{b}": o.pos.x for b, (_, o) in enumerate(screen.index_input)}
-        at, found = tags.pos.x + 1.5 - size(names) / 2, {}
+        at, found = tags.pos.x + 1.5 - width_px("".join(names.split())) / 2 * px, {}
         for word in re.findall(r"\s+|\S+", names):
             if not word.isspace():
-                found[word] = at + size(word) / 2
-            at += blank(word) + size(word)
+                found[word] = at + width_px(word) / 2 * px
+            at += width_px(word) * px
         check(set(found) == set(pins) | {"BLK", "BLA"}, f"{label}: labels {list(found)}")
         off = max(abs(found[pin] - x - 0.5) for pin, x in pins.items())
-        check(off < 0.1, f"{label}: a label {off:.2f} blocks off its pin")
+        check(off < 0.02, f"{label}: a label {off:.2f} blocks off its pin")
         z = tags.pos.z + 1 - len(empty) / 2 * line
         top = screen.char_input[0][0].pos.z + 1  # of the pins
-        check(top + 0.2 < z < top + 2, f"{label}: labels {z - top:.2f} blocks over the pins")
+        check(top + 0.5 < z < top + 2, f"{label}: labels {z - top:.2f} blocks over the pins")
 
 
 def test_colors():

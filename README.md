@@ -159,7 +159,7 @@ Black is left blank, since the text is bright on the sign's dark screen: cells d
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
 
 #### Character screen of Digital Signs
-`sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) with dots placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.
+`sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) as solid rectangles placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.
 ```python
 screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 18),
                                   text=["Hola mundo!", "LCD 1602"], module="blue")
@@ -170,10 +170,10 @@ sm.connect(write_signal, screen.write)                # a rising edge writes it
 ```
 `module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 18 parts. The pins are the gates to write with, labeled D7-D0 (code), E (write) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates. Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
 
-The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel; `doglitchweld=False` spreads the logic behind the screen, one gate per block.
+The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` spreads the logic behind the screen, one gate per block.
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
-- `backlight` is the type of block of the window (`sm.ConcreteBlock1` by default), and `dot` the characters that draw a pixel: the more of it they cover, the more solid the letters look.
+- `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default, `sm.SOLID_DOT`, is a few narrow letters under combining marks, which take no width and overlap: they cover 91% of a rectangle two digits wide.
 - `charset` limits the characters it can show, to use fewer parts. For 16x2 characters:
 
 | charset | signs per character | signs | gates |
@@ -183,7 +183,7 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 | A-Z and 0-9 | 27 | 864 | 1923 |
 | digits | 10 | 320 | 759 |
 
-Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen (`--screen`) and a board of samples of pixels and backlights (`--styles`).
+Those are the fewest signs that can show any of those characters anywhere. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game.
 
 #### Industrial Components
 ```python
