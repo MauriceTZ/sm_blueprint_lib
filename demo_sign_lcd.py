@@ -1,34 +1,39 @@
 """Test blueprints for sm.sign_character_screen: the 5x8 characters of lcd_font.ttf (the font of
-1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs.
+1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs, dressed as an LCD 1602A module.
 
 Run it from the repository root:
     python demo_sign_lcd.py             -> blueprints "Sign LCD styles" and "Sign LCD test"
     python demo_sign_lcd.py --styles    -> only "Sign LCD styles"
-    python demo_sign_lcd.py --screen [--cols 16] [--rows 2] [--dot "#"] [--charset all] [--color Red] [--spread]
-                                        -> only "Sign LCD test", of that size and pixel glyph.
-                                           --charset ascii, alnum (A-Z, 0-9) or digits takes
-                                           fewer parts; --color is the letters' color, a hex
-                                           one (FF8800) or a paint gun one (Red, Light_Green...),
-                                           or one per row (Red,Yellow); --spread puts the logic one gate per
-                                           block behind the screen, instead of all in one block
+    python demo_sign_lcd.py --screen    -> only "Sign LCD test", with any of these:
+        --module blue      blue backlight and white letters (the default), green with black
+                           letters, or none for a plain backdrop
+        --backlight Path_Light_Block    type of block of the window, by its name in SHAPEID
+        --color Red        color of the letters: a hex one (FF8800) or a paint gun one (Red,
+                           Light_Green...), or one per row (Red,Yellow)
+        --dot "88"         what draws each pixel
+        --cols 16 --rows 2
+        --charset all      or ascii, alnum (A-Z, 0-9) or digits, which take fewer parts
+        --spread           the logic one gate per block behind the screen, instead of all in one
 Each blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
 
-"Sign LCD styles" (no logic): "Hola!" over "25°C", drawn 5 times with different glyphs as the
-pixels: "#", "8", "$", "•" (U+2022) and "■" (U+25A0, which the game shows as an empty box).
-Each lit pixel is its own sign, and all the signs of one sample are in one spot, as on the
-screen. What to look at: the dots of each sample should make straight, evenly spaced rows and
-columns (if one is off, the signs don't line up), and which glyph looks most like an LCD
-(sign_character_screen takes it as `dot`).
+"Sign LCD styles" (no logic): "Hola" in white on blue and in black on green, 15 times.
+    Top row: with different characters as the pixels. The more of the pixel they cover, the more
+    solid the letters look. The last two add combining marks, which in the font take no width and
+    are drawn over the letter before them: if the game does that too, pixels are nearly solid; if
+    not, there will be boxes or stretched letters.
+    Bottom row: with different types of block as the backlight.
+What to look at: which pixels and which block look most like an LCD (`dot` and `backlight` in
+sign_character_screen), and if it's night, whether some block glows.
 
 "Sign LCD test": a 16x2 screen that starts with "Hola mundo! 1602" / "Carteles LCD áñ°".
-On the panel below it, to write a character: set its code on the 8 red "char" switches (high bit
-on the left: "A" is 65, 01000001, so the 2nd and the last on), its position on the 5 yellow
-"index" switches (0-15 the top row, 16-31 the bottom one, high bit on the left), then press the
-white "write" button. It flickers for 4 ticks before its new shape.
-Above each switch are the two gates it drives, which is where to wire your own circuit (each bit
-to both); "write" has one. The rest of the logic is glitch-welded in one block behind the
-backdrop, or with --spread one gate per block, wider than the screen.
+The bodies of its signs are inside the black bezel: if the letters don't show, it's because of
+that. To write a character, on the switches below the pins: set its code on D7-D0 (red; "A" is
+65, 01000001, so D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the
+bottom one), then press the button of E (white). It flickers for 4 ticks before its new shape.
+Each pin is the two gates its switch drives, which is where to wire your own circuit (each bit to
+both); E is one. The rest of the logic is in one block inside the bezel, or with --spread one gate
+per block behind the board.
 """
 import math
 import re
@@ -36,13 +41,16 @@ import sys
 from collections import Counter
 
 from src.sm_blueprint_lib import *
-from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_EM
 
 ARGS = sys.argv[1:]
 FLAGS = {arg for arg in ARGS if arg.startswith("--")}
 ORANGE = "DF7F01"  # the signs' default color: shows the text cyan
-STYLES = [("#", "#"), ("8", "8"), ("$", "$"), ("\u2022", "U+2022 \u2022"), ("\u25a0", "U+25A0 box")]
-SAMPLE = ["Hola!", "25\u00b0C"]
+MARKS = "\u033f\u035a\u0338\u034b"  # combining marks that cover the most over a "J" in the font
+DOTS = [("1: #", "#"), ("2: 88", "88"), ("3: JJJJ", "JJJJ"), ("4: \u0134\u0134\u0134\u0134", "\u0134" * 4),
+        ("5: \u00b6\u00b6", "\u00b6\u00b6"), ("6: \u20bf\u20bf", "\u20bf\u20bf"),
+        ("7: J+marks", ("J" + MARKS) * 4), ("8: \u0134+marks", ("\u0134" + MARKS) * 4)]
+BLOCKS = [("Concrete 1", ConcreteBlock1), ("Plastic", PlasticBlock), ("Path light", PathLightBlock),
+          ("Metal 1", MetalBlock1), ("Painted wal", PaintedWallBlock), ("Plaster", PlasterBlock), ("Spaceship", SpaceshipBlock)]
 CHARSETS = {"all": None, "ascii": "".join(map(chr, range(33, 127))),
             "alnum": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "digits": "0123456789"}
 MESSAGES = {"ascii": ["Hola mundo! 1602", "Carteles LCD :-)"], "alnum": ["HOLA MUNDO 1602", "CARTELES LCD"],
@@ -71,67 +79,63 @@ def letter_colors(value):
     return colors
 
 
-def label(bp, center_x, z, text):
-    """A Large sign (8 blocks wide) centered on center_x."""
-    bp.add(LargeDigitalSign((round(center_x - 4), 0, z), ORANGE, text))
+def block_type(name):
+    """The class of a block from its name in SHAPEID (--backlight)."""
+    found = SHAPEID.SHAPEID_TO_CLASS.get(getattr(SHAPEID, name, None))
+    if found is None or not issubclass(found, BaseBoundablePart):
+        sys.exit(f"--backlight: {name!r} is not a type of block, like Path_Light_Block or Plastic_Block")
+    return found
 
 
-def lit_pixels(lines, ncols):
-    """(x, y) of the lit pixels of LCD text: 5x8 characters, a blank pixel between them."""
-    out = []
-    for r, line in enumerate(lines):
-        for c, char in enumerate(line[:ncols]):
-            rows = lcd_glyph(char)
-            out += [(c * 6 + x, r * 9 + y) for y in range(8) for x in range(5) if rows[y] >> (4 - x) & 1]
-    return out
+def picture(bp, x, z, text, color, dot, block, backlight):
+    """A window of 14x8 blocks at (x, z) with `text` in 5x8 characters, by signs on its left: one
+    per column of pixels, so that they can't shift each other."""
+    bp.add(block((x, 0, z), backlight, (14, 1, 8)))
+    width, height = 6 * len(text) - 1, 8
+    pixel = CELL_BLOCKS["small"] * 2  # two figure spaces
+    push = FIGURE_SPACE * round((1.5 + 7 - (width - 1) / 2 * pixel) / CELL_BLOCKS["small"])
+    for column in range(width):
+        lit = [y for y in range(height) if lcd_glyph(text[column // 6])[y] >> (4 - column % 6) & 1] if column % 6 < 5 else []
+        if lit:
+            lines = [push + FIGURE_SPACE * 2 * column + dot if y in lit else "" for y in range(height)]
+            bp.add(SmallDigitalSign((x - 3, 0, z + 3), color, "\n".join(lines)))
 
 
 def styles_blueprint():
     bp = Blueprint()
-    ncols = max(len(line) for line in SAMPLE)
-    width, height = 6 * ncols - 1, 9 * len(SAMPLE) - 1
-    pitch = FIGURE_SPACE * 2
-    em_blocks = CELL_BLOCKS["small"] / CELL_EM
-    span = (width - 1) * sum(_BLANK_EM[c] for c in pitch) * em_blocks  # first to last column
-    z = math.ceil(height * LINE_BLOCKS["small"] / 2) + 4
-    signs = 0
-    for i, (dot, name) in enumerate(STYLES):
-        center = i * 22  # where a sign would be, for the sample to be centered on it
-        for x, y in lit_pixels(SAMPLE, ncols):
-            bp.add(SmallDigitalSign((center - round(span / 2), 0, z), ORANGE,
-                                    dot_matrix_text([(x, y)], width, height, dot, pitch)))
-            signs += 1
-        label(bp, center + 1.5, 0, name)
-    # One dark block behind all the samples (a Small sign's center is 1.5 blocks right, 1 up)
-    left = math.floor(-round(span / 2) + 1.5 - 1.5)
-    right = math.ceil((len(STYLES) - 1) * 22 - round(span / 2) + 1.5 + span + 1.5)
-    half = height * LINE_BLOCKS["small"] / 2 + 1
-    bottom, top = math.floor(z + 1 - half), math.ceil(z + 1 + half)
-    bp.add(ConcreteBlock1((left, 0, bottom), "222222", (right - left, 1, top - bottom)))
-    print(f"Sign LCD styles: {len(STYLES)} samples, {signs} signs ({signs // len(STYLES)} each)")
+    for z, samples in ((24, [(name, dot, ConcreteBlock1) for name, dot in DOTS]),
+                       (2, [(name, "\u00b6\u00b6", block) for name, block in BLOCKS])):
+        for k, (name, dot, block) in enumerate(samples):
+            for up, look in ((8, "blue"), (0, "green")):
+                backlight, letters = MODULE_COLORS[look]
+                picture(bp, k * 19, z + up, "Hola", letters, dot, block, backlight)
+            bp.add(MediumDigitalSign((k * 19 + 4, 0, z - 2), ORANGE, name))
+    signs = sum(isinstance(p, BaseDigitalSignPart) for p in bp.bodies[0].childs)
+    print(f"Sign LCD styles: {len(DOTS)} pixels and {len(BLOCKS)} blocks, {signs} signs")
     return bp
 
 
-def screen_blueprint(ncols, nrows, dot=None, charset="all", colors=(ORANGE,), spread=False):
-    bp = Blueprint()
-    height = 9 * nrows - 1
-    # High enough for the panel and its labels below, and if it spreads for the logic, which has a
-    # block per row of pixels
-    z = math.ceil(height * LINE_BLOCKS["small"] / 2) + 5
-    if spread:
-        z = max(z, height // 2)
+def screen_blueprint(ncols, nrows, charset="all", spread=False, **options):
     message = MESSAGES.get(charset, MESSAGE)
     text = [message[r % len(message)][:ncols] for r in range(nrows)]
-    screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), text=text, dot=dot,
-                                   color=[colors[r % len(colors)] for r in range(nrows)],
-                                   charset=CHARSETS[charset], doglitchweld=not spread)
-
-    # Labels under the panel's switches: Small signs, 3x2 blocks
-    char, index, write = screen.char_switches[-1].pos, screen.index_switches[-1].pos, screen.write_button.pos
-    index_x = index.x + (len(screen.index_switches) - 3) // 2
-    bp.add(SmallDigitalSign(char + (2, 0, -2), ORANGE, "char"),
-           SmallDigitalSign((index_x, index.y, index.z - 2), ORANGE, "index"),
-           SmallDigitalSign((max(write.x - 1, index_x + 3), write.y, write.z - 2), ORANGE, "write"))
+    if options.get("color"):
+        options["color"] = [options["color"][r % len(options["color"])] for r in range(nrows)]
+    options.update(text=text, charset=CHARSETS[charset], doglitchweld=not spread)
+    # Build it at z = 0 to see how far down it goes, and then with its lowest part on the ground
+    trial = Blueprint()
+    sign_character_screen(trial, ncols, nrows, **options)
+    z = -min(part.pos.z for part in trial.bodies[0].childs)
+    if options.get("module", "blue") is None:
+        z += 2  # labels
+    bp = Blueprint()
+    screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), **options)
+    if options.get("module", "blue") is None:
+        # Labels under the panel's switches: Small signs, 3x2 blocks (a module has its own)
+        char, index, write = screen.char_switches[-1].pos, screen.index_switches[-1].pos, screen.write_button.pos
+        index_x = index.x + (len(screen.index_switches) - 3) // 2
+        bp.add(SmallDigitalSign(char + (2, 0, -2), ORANGE, "char"),
+               SmallDigitalSign((index_x, index.y, index.z - 2), ORANGE, "index"),
+               SmallDigitalSign((max(write.x - 1, index_x + 3), write.y, write.z - 2), ORANGE, "write"))
 
     count = sum(1 for _ in bp.bodies[0].childs)
     gates = sum(1 for p in bp.bodies[0].childs if isinstance(p, LogicGate))
@@ -146,7 +150,8 @@ def screen_blueprint(ncols, nrows, dot=None, charset="all", colors=(ORANGE,), sp
 
 def check_texts(screen):
     texts = [s.text for s in screen.signs.flat]
-    dots = {len(s) for s in screen.strokes}
+    each = min(sum(not c.isspace() for c in t) for t in texts) // min(len(s) for s in screen.strokes)
+    dots = {len(s) * each for s in screen.strokes}  # characters each sign draws
     lines = {t.count("\n") + 1 for t in texts}
     lengths = {max(map(len, t.split("\n"))) for t in texts}
     glyphs = {sum(not c.isspace() for c in t) for t in texts}
@@ -157,14 +162,14 @@ def check_texts(screen):
 
 
 def check_layout(screen, spread):
-    """The parts of the panel have a block each; the rest of the logic is in one, unless it spreads."""
+    """The gates to write with and the switches have a block each; the rest of the logic is in one, unless it spreads."""
     panel = [*screen.char_input.flat, *screen.index_input.flat, screen.write,
              *screen.char_switches, *screen.index_switches, screen.write_button]
     spots = Counter((p.pos.x, p.pos.y, p.pos.z) for p in panel + screen.logic)
     used = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
-    assert all(spots[p.pos.x, p.pos.y, p.pos.z] == 1 for p in panel), "panel parts share a block"
+    assert all(spots[p.pos.x, p.pos.y, p.pos.z] == 1 for p in panel), "two input parts share a block"
     assert len(used) == (len(screen.logic) if spread else 1), f"logic in {len(used)} blocks"
-    print(f"  panel: {len(panel)} parts, one per block; the other {len(screen.logic)} gates in {len(used)} block(s)")
+    print(f"  inputs: {len(panel)} parts, one per block; the other {len(screen.logic)} gates in {len(used)} block(s)")
 
 
 def check_writes(bp, screen, text, charset="all"):
@@ -223,10 +228,14 @@ def main():
         charset = option("--charset", str, "all")
         if charset not in CHARSETS:
             sys.exit(f"--charset must be one of {', '.join(CHARSETS)}")
-        spread = "--spread" in FLAGS
-        bp, screen, text = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2),
-                                            option("--dot", str, None), charset,
-                                            option("--color", letter_colors, (ORANGE,)), spread)
+        spread, options = "--spread" in FLAGS, {}
+        for name, convert in (("module", lambda look: None if look == "none" else look), ("backlight", block_type),
+                              ("color", letter_colors), ("dot", str)):
+            if f"--{name}" in FLAGS:
+                options[name] = option(f"--{name}", convert, None)
+        if options.get("module", "blue") not in (None, *MODULE_COLORS):
+            sys.exit(f"--module must be {', '.join(MODULE_COLORS)} or none")
+        bp, screen, text = screen_blueprint(option("--cols", int, 16), option("--rows", int, 2), charset, spread, **options)
         check_texts(screen)
         check_layout(screen, spread)
         check_writes(bp, screen, text, charset)
