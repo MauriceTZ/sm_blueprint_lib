@@ -51,9 +51,11 @@ is in one piece.
 Writing: set the character code on char_input and the position on index_input (0 is the top
 left one, row by row) and turn write on, all at the same tick, and keep them 7 ticks. Its
 rising edge writes the character once, however long write stays on, and the new pixels are
-there 10 ticks after it (the last stroke 11, if they are odd). It takes a write every 7 ticks.
-Codes outside the charset write a blank. Connect each bit to the OR gate of its pair, the lower
-one (or to both); a bit with nothing connected is a 0.
+there 10 ticks after it (the last stroke 11, if they are odd). It reads the position on ticks 1
+to 6 after write turns on, and the code on ticks 4 and 5. So it takes a write every 7 ticks, or
+every 6 if the code and the position change 1 tick after write turns on. Codes outside the
+charset write a blank. Connect each bit to the OR gate of its pair, the lower one (or to both); a
+bit with nothing connected is a 0.
 """
 import math
 from dataclasses import dataclass

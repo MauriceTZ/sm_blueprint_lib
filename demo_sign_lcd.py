@@ -17,12 +17,14 @@ pin, and a pin with nothing wired to it is a 0. The rest of the logic is in one 
 bezel, or with --spread in a box behind the board, one gate per block.
 
 What to look at: the letters should be solid, centered in the window and right on its surface, also
-seen from the side, and each label right over its pin. The cursor should be as wide as a character,
-right under it, and follow the switches of the position.
+seen from the side, and each label right over its pin. The cursor should follow the position.
 
-Seen in game with earlier versions:
-- The letters show although the bodies of their signs are inside the bezel, and writes land where
-  they should.
+Seen in game:
+- With a counter wired to the pins (--no-switches) that writes the 256 codes, one every 6 ticks, all
+  of them come out right, with the cursor under each one. In a video of it, every frame is, pixel by
+  pixel, what LogicSimulator says, also while a character is being written.
+- The 5 dots of the cursor, all in one text, line up with the columns of the letters.
+- The letters show although the bodies of their signs are inside the bezel.
 - Combining marks are drawn over the letter before them and take no width, so a dot can be nearly
   solid (sign_grid.SOLID_DOT and GRID_DOT). Dots made of letters alone ("#", "88", "JJJJ") look thin.
 - One mark does take width in game, U+0322, although the font gives it none: with it, dots were twice

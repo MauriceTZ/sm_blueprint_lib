@@ -355,12 +355,13 @@ def test_writes():
     for charset in (None, "".join(map(chr, range(33, 127))), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "0123456789"):
         random_writes(charset)
         random_writes(charset, switches=False)
+        random_writes(charset, period=6, late=1)  # as fast as it goes: code and index change 1 tick after write
     random_writes("0123456789", module=None, doglitchweld=False)
     random_writes("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", switches=False, code_bits=7)  # nothing wired to D7
 
 
-def random_writes(charset, **options):
-    """Writes a character every 7 ticks, code and index set at the same tick as write, with the cursor on."""
+def random_writes(charset, period=7, late=0, **options):
+    """Writes a character every `period` ticks, code and index set `late` ticks after write, with the cursor on."""
     rng = random.Random(7)
     bp, screen, chars, index, write, cursor = build(4, 2, ["12", "34"], charset, **options)
     shown = [list("12  "), list("34  ")]
@@ -370,14 +371,14 @@ def random_writes(charset, **options):
     codes = (sorted(LCD_GLYPHS) if charset is None else list(map(ord, charset))) + [32, 0]
     for _ in range(40):
         position, code = rng.randrange(8), rng.choice(codes)
-        set_value(sim, chars, code, t)
-        set_value(sim, index, position, t)
+        set_value(sim, chars, code, t + late)
+        set_value(sim, index, position, t + late)
         sim.set_input(write, True, t)
         sim.set_input(write, False, t + 1)
         shown[position // 4][position % 4] = chr(code)
-        t += 7
+        t += period
     sim.run(until=t + 20)
-    check(wrong_pixels(sim, screen, shown) == 0, f"{charset} {options}: 40 random writes, one every 7 ticks")
+    check(wrong_pixels(sim, screen, shown) == 0, f"{charset} {options}: 40 random writes, one every {period} ticks")
     check(cursor_at(sim, screen) == {divmod(position, 4)}, f"{charset} {options}: the cursor under the last one written")
 
 
@@ -387,15 +388,17 @@ def test_timing():
 
 
 def one_write(switches):
+    """The index is read on ticks 1 to 6 after write turns on, and the code on 4 and 5: at other times they are others."""
     bp, screen, chars, index, write, _ = build(2, 1, "8b", switches=switches)
     sim = LogicSimulator(bp)
-    set_value(sim, chars, ord("A"), 10)
-    set_value(sim, index, 1, 10)
     sim.set_input(write, True, 10)  # and it stays on
-    set_value(sim, chars, ord("B"), 17)  # too late to matter
+    set_value(sim, index, 1, 11)
     set_value(sim, index, 0, 17)
+    set_value(sim, chars, ord("B"), 5)
+    set_value(sim, chars, ord("A"), 14)
+    set_value(sim, chars, ord("B"), 16)
     history = sim.run(until=80, watch=list(screen.cells.flat))
-    check(wrong_pixels(sim, screen, ["8A"]) == 0, "one write per rising edge, inputs kept 7 ticks")
+    check(wrong_pixels(sim, screen, ["8A"]) == 0, "one write per rising edge, inputs right only when they are read")
     check(not any(history[c.controller.id] for c in screen.cells[0, 0]), "the other position never changes")
     ticks = {t for c in screen.cells[0, 1] for t, _ in history[c.controller.id]}
     check(max(ticks) == 20, f"the character is there 10 ticks after write: {sorted(ticks)}")
