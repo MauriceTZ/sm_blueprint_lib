@@ -37,9 +37,9 @@ over it, right on its surface. The pins work: D7-D0 are the gates of the charact
 write and the A ones are the position's. Each pixel is a solid rectangle: sign_grid.SOLID_DOT, or
 GRID_DOT if some signs draw several.
 
-Layout. The logic is glitch-welded too (doglitchweld): every gate in one block out of sight,
-except the ones to write with, which stay within reach, one per block, with a Switch per bit and
-a Button (switches). Everything is in one piece.
+Layout. The logic is glitch-welded too (doglitchweld): every gate in one block out of sight or, if
+not, one per block in a box behind the screen. The ones to write with stay within reach, one per
+block, with a Switch per bit and a Button (switches). Everything is in one piece.
 
 Writing: set the character code on char_input and the position on index_input (0 is the top
 left one, row by row) and turn write on, all at the same tick, and keep them 7 ticks. Its
@@ -230,8 +230,9 @@ def _blanks(px):
 def _lcd_module(pos, bits, text_width, text_height, backlight, backlight_color):
     """The parts that make a screen look like an LCD 1602A module, in its proportions (a 16x2 one is
     67x32 blocks, for 80 x 36 mm), around a text of that size in blocks centered on a sign at pos.
-    Returns (window, other parts, spots for _inputs). The left bar of the bezel, which ends at the
-    window, is at least 3 blocks wide and 2 deep, to hide a Small sign in the window's layer."""
+    Returns (window, other parts, spots for _inputs, lowest corner, width and height of the space for
+    logic behind the board, clear of its holes). The left bar of the bezel, which ends at the window,
+    is at least 3 blocks wide and 2 deep, to hide a Small sign in the window's layer."""
     pins = ["BLK", "BLA"] + [f"D{b}" for b in reversed(range(8))] + ["E"] + [f"A{b}" for b in reversed(range(bits))]
     # Everything is centered on x = pos.x + 1.5 and z = pos.z + 1: odd widths and even heights
     win_w, win_h = math.ceil(text_width + 7) | 1, math.ceil((text_height + 2.6) / 2) * 2
@@ -275,7 +276,7 @@ def _lcd_module(pos, bits, text_width, text_height, backlight, backlight_color):
     lines_up = round(2 * (bezel_z + 2 - (board_z + 2.8)) / line)  # empty lines push it down
     parts.append(SmallDigitalSign((sign_x, y, bezel_z + 1), "FFFFFF",
                                   "\n" * lines_up + _blanks((center - 1.5 - sign_x) / px) + names))
-    return window, parts, inputs
+    return window, parts, inputs, (Pos(board_x + 3, y + 2, board_z), board_w - 6, board_h)
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
@@ -304,9 +305,9 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     charset: the characters it can show, e.g. "0123456789"; None for all. A blank always can.
         The fewer characters, the fewer parts: signs per position are 40 with all of them, 35
         with ASCII, 27 with A-Z and 0-9, 10 with digits.
-    doglitchweld: put the logic in one block, as in midi_converter. If not, it spreads behind
-        the screen, one gate per block. The gates to write with (char_input, index_input and
-        write) are apart either way, one per block.
+    doglitchweld: put the logic in one block, as in midi_converter. If not, it goes in a box
+        behind the screen, one gate per block. The gates to write with (char_input, index_input
+        and write) are apart either way, one per block.
     switches: also make a Switch for each bit of the code and of the position, and a Button for
         write, each under its gates and wired to them. Other parts can be wired to the same
         gates; leave the switches off then.
@@ -366,8 +367,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     # signs are at pos.y - 1, what is behind them at pos.y and the logic, if it spreads, at pos.y + 1
     bits = get_bits_required(count)
     if module:
-        block, others, spots = _lcd_module(pos, bits, width * column, height * row_height, backlight,
-                                           MODULE_COLORS[module][0])
+        block, others, spots, behind = _lcd_module(pos, bits, width * column, height * row_height, backlight,
+                                                   MODULE_COLORS[module][0])
         # The signs are inside the bezel, next to the window, and blanks at the start of every line
         # push the text over it (they don't count when the game centers it). It is so far that the
         # font is always the small one, whatever the width of the text
@@ -395,31 +396,36 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         block = PlasticBlock((x0, pos.y, z0), backdrop, (x1 - x0, 1, z1 - z0)) if backdrop else None
         others, spots = [], _panel_spots(check_pos(panel_pos), bits)
         weld_pos = sign_pos + (1, 2 if backdrop else 1, 0)  # touching the backdrop or the signs
+        bottom = z0 if backdrop else pos.z
+        behind = Pos(x0, weld_pos.y, bottom), x1 - x0, z1 - bottom
     char_input, index_input, write, char_switches, index_switches, write_button = _inputs(
         *spots, switches, paint=_PIN_COLOR if module else None)
+    origin, box_width, box_height = behind
     if logic_pos is not None:
         origin = check_pos(logic_pos)
-    else:
-        origin = weld_pos if doglitchweld else pos + (1 - width // 2, 2, 1 - height // 2)
+    elif doglitchweld:
+        origin = weld_pos
 
     logic = []
 
-    def gate(offset, paint, mode, active=False):
-        made = LogicGate(origin + ((0, 0, 0) if doglitchweld else offset), paint, mode)
+    def gate(paint, mode, active=False):
+        """A gate of the logic, in the same block as the rest or in the next one of the box, which is
+        filled by rows from its lowest corner. One that is on at rest has to start on (active)."""
+        n = 0 if doglitchweld else len(logic)
+        layer, n = divmod(n, box_width * box_height)
+        made = LogicGate(origin + (n % box_width, layer, n // box_width), paint, mode)
         made.controller.active = active
         logic.append(made)
         return made
 
-    # Offsets when it spreads: y = 0-1: cells, 2: position gates, 3: shared logic. A gate that is
-    # on at rest starts on.
     # From the tick write is on: pulse at 1, middle at 3 and late ones at 5; hold is off, and so
     # the picks on, 2 ticks after each
-    write_off = gate((16 + bits, 3, 1), "888888", "nor", True)
-    pulse = gate((16 + bits, 3, 2), "00FF00", "and")
-    delays = [gate((17 + bits, 3, z), "00FF00", "or") for z in range(3)]  # at 2, 3 and 4
-    late_glyphs = gate((18 + bits, 3, 0), "00FF00", "or")
-    late_toggles = gate((18 + bits, 3, 1), "00FF00", "or")
-    hold = gate((18 + bits, 3, 2), "FF0000", "nor", True)
+    write_off = gate("888888", "nor", True)
+    pulse = gate("00FF00", "and")
+    delays = [gate("00FF00", "or") for _ in range(3)]  # at 2, 3 and 4
+    late_glyphs = gate("00FF00", "or")
+    late_toggles = gate("00FF00", "or")
+    hold = gate("FF0000", "nor", True)
     _old_connect(write, [write_off, pulse])
     _old_connect(write_off, pulse)
     _old_connect(pulse, [delays[0], hold])
@@ -429,16 +435,16 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     _old_connect(late_toggles, hold)
     odd = len(strokes) % 2 == 1
     if odd:  # the last stroke is turned off once, 1 tick later, as its loop is 1 tick longer
-        hold_last = gate((19 + bits, 3, 0), "FF0000", "nor", True)
+        hold_last = gate("FF0000", "nor", True)
         _old_connect([delays[0], late_toggles], hold_last)
 
-    picks = [gate((k % 5, 3, 7 - k // 5), "0000FF", "nor") for k in range(len(strokes))]
+    picks = [gate("0000FF", "nor") for _ in strokes]
     _old_connect(hold, picks[:-1] if odd else picks)
     if odd:
         _old_connect(hold_last, picks[-1])
-    glyphs, row_length = {}, max(8, width - 6)
-    for n, code in enumerate(codes):
-        glyphs[code] = g = gate((6 + n % row_length, 3, 3 + n // row_length), "000000", "and")
+    glyphs = {}
+    for code in codes:
+        glyphs[code] = g = gate("000000", "and")
         ones, mask = num_to_bit_list(code, 8), _glyph_mask(code)
         _old_connect(char_input[~ones, 0], g)
         _old_connect(char_input[ones, 1], g)
@@ -450,9 +456,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     select = []
     for k in range(count):
         r, c = divmod(k, ncols)
-        corner_x, top_z = c * 6, height - 1 - r * 9
-        chosen = gate((corner_x + 2, 2, top_z - 4), "00FF00", "and", k == 0)  # index 0 at rest
-        toggle = gate((corner_x + 3, 2, top_z - 4), "FFFF00", "and")
+        chosen = gate("00FF00", "and", k == 0)  # index 0 at rest
+        toggle = gate("FFFF00", "and")
         ones = num_to_bit_list(k, bits)
         _old_connect(index_input[~ones, 0], chosen)
         _old_connect(index_input[ones, 1], chosen)
@@ -461,9 +466,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         mask, offs = _glyph_mask(ord(shown[r][c])), []
         for n, stroke in enumerate(strokes):
             lit = stroke & mask == stroke
-            x, y = (n % 5, n // 5) if several else _pixels(stroke)[0]
-            cell = gate((corner_x + x, 0, top_z - y), "0000FF", "xor", lit)
-            turn_off = gate((corner_x + x, 1, top_z - y), "000000", "and")
+            cell = gate("0000FF", "xor", lit)
+            turn_off = gate("000000", "and")
             shows = SmallDigitalSign(sign_pos, colors[r][c], texts[k * len(strokes) + n])
             shows.controller.active = lit
             _old_connect(cell, [cell, shows])
@@ -473,7 +477,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             signs[r, c, n], cells[r, c, n] = shows, cell
         for n, turn_off in enumerate(offs):
             if odd and n == len(offs) - 1:
-                back = gate((corner_x + 4, 2, top_z - 4), "000000", "or")
+                back = gate("000000", "or")
                 _old_connect(cells[r, c, n], turn_off)
                 _old_connect(turn_off, back)
                 _old_connect(back, cells[r, c, n])

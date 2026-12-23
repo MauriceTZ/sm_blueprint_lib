@@ -85,7 +85,8 @@ def command_line():
     parser.add_argument("--dot", metavar="TEXT",
                         help="characters that draw each pixel, such as 88, instead of a solid rectangle")
     parser.add_argument("--spread", action="store_true",
-                        help="put the logic one gate per block behind the screen, not glitch-welded in one block")
+                        help="put the logic in a box behind the screen, one gate per block, instead of all of it in "
+                             "one block")
     return parser
 
 

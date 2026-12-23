@@ -218,7 +218,9 @@ def test_layout():
                 (x0, x1), (z0, z1) = ((min(c[i] for c in board), max(c[i] for c in board)) for i in (0, 2))
                 holes = {(x, z) for x in (x0 + 1, x0 + 2, x1 - 2, x1 - 1) for z in (z0 + 1, z0 + 2, z1 - 2, z1 - 1)}
                 check(len(board) == (x1 - x0 + 1) * (z1 - z0 + 1) - 16, f"{label}: the board has {len(board)} blocks")
-                check(not weld or not {(x, z) for x, y, z in filled} & holes, f"{label}: a mounting hole is blocked")
+                check(not {(x, z) for x, y, z in filled} & holes, f"{label}: a mounting hole is blocked")
+                over = {cell for g in screen.logic for cell in cells_of(g) if not (x0 <= cell[0] <= x1 and z0 <= cell[2] <= z1)}
+                check(not over, f"{label}: {len(over)} gates stick out from behind the board")
             bits = [*zip(screen.char_input, screen.char_switches), *zip(screen.index_input, screen.index_switches)]
             check(all((n.pos.x, n.pos.z - 1) == (o.pos.x, o.pos.z) == (s.pos.x, s.pos.z + 1) for (n, o), s in bits),
                   f"{label}: each switch under its gates")
@@ -229,7 +231,7 @@ def test_layout():
             if screen.backdrop:  # the text is drawn 0.1 block in front of the signs' cells
                 check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y - bool(module),
                       f"{label}: the window is in the layer of the signs, and a plain backdrop right behind them")
-            if screen.backdrop and weld:  # all in one piece
+            if screen.backdrop:  # all in one piece
                 seen, todo = set(), [next(iter(filled))]
                 while todo:
                     x, y, z = cell = todo.pop()

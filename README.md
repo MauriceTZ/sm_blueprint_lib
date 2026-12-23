@@ -170,7 +170,7 @@ sm.connect(write_signal, screen.write)                # a rising edge writes it
 ```
 `module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 18 parts. The pins are the gates to write with, labeled D7-D0 (code), E (write) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates. Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks.
 
-The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` spreads the logic behind the screen, one gate per block.
+The bodies of the signs and the logic, glitch-welded as `midi_converter` does with `doglitchweld`, are hidden inside the bezel, and the letters show right on the surface of the window; `doglitchweld=False` puts the logic in a box behind the screen, one gate per block.
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
 - `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
