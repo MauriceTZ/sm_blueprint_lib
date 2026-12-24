@@ -36,9 +36,10 @@ A stroke can't be held by a single gate, for the reasons in sign_character_scree
 takes 3 parts. Shared by the screen: 2 gates per input bit and 1 for write, a decoder with one AND per
 character, one C gate per stroke and 6 parts more (7 if the strokes are odd).
 
-Look. A small version of the LCD 1602A module of sign_character_screen: the bodies of the signs are
-inside the left bar of the bezel, in the layer of the window, and blanks push the text over it, right
-on its surface. The pins are the gates to write with: D6-D0 for the character's code (ASCII takes 7
+Look. A small version of the LCD 1602A module of sign_character_screen, with the bezel level with the
+window, so the text shows from any side. The bodies of the signs are inside the left bar of the bezel,
+as deep as they are, and blanks push the text over the window, right on its surface. The logic is
+inside the board. The pins are the gates to write with: D6-D0 for the character's code (ASCII takes 7
 bits), E for write, CUR for the cursor and the A ones for the position.
 
 Writing. As in sign_character_screen: set the code on char_input and the position on index_input (0 is
@@ -157,24 +158,23 @@ def segment_strokes(charset: str | None = None, strokes: int = 10) -> tuple[dict
 def _small_module(pos, bits, cursor, width, height, backlight, backlight_color):
     """The parts that make a screen look like a small LCD 1602A module, around a text of that size in blocks
     centered on a sign at pos. Returns (window, other parts, spots for _inputs, lowest corner, width and height
-    of the space for logic behind the board). The left bar of the bezel, 3 blocks wide and 2 deep, hides a
-    Small sign in the window's layer."""
+    of the space for logic behind the board). A Small sign fits in the left bar of the bezel, 3 blocks wide, and
+    glitch-welded logic in the front half of the board."""
     pins = [f"D{b}" for b in reversed(range(7))] + ["E"] + ["CUR"] * cursor + [f"A{b}" for b in reversed(range(bits))]
-    # Everything is centered on the block at pos.x + 1 and on z = pos.z + 1: odd widths and even heights. The
-    # side bars stick out 1 block, so the window has a margin for the text to show from the sides too
+    # Everything is centered on the block at pos.x + 1 and on z = pos.z + 1: odd widths and even heights
     middle = pos.x + 1
     win_w, win_h = math.ceil(width + 1.4) | 1, math.ceil((height + 0.3) / 2) * 2
     win_x, win_z = middle - win_w // 2, pos.z + 1 - win_h // 2
     half = max(win_w // 2 + 3, len(pins) // 2) + 1  # of the board
     board_x, board_z, board_w, board_h = middle - half, win_z - 4, 2 * half + 1, win_h + 6
 
-    # From the front: the side bars fill y - 2 and y - 1, the rest of the bezel, the window, the signs and the
-    # pins y - 1, and the board y. The text of the signs shows right in front of the window
+    # From the front: the bezel, the window, the signs and the pins fill y - 1, and the board y and y + 1. The
+    # text of the signs shows right in front of the window
     y = pos.y
     window = backlight((win_x, y - 1, win_z), backlight_color, (win_w, 1, win_h))
-    parts = [PlasticBlock((x, y - 2, win_z), _BEZEL_COLOR, (3, 2, win_h)) for x in (win_x - 3, win_x + win_w)]
+    parts = [PlasticBlock((x, y - 1, win_z), _BEZEL_COLOR, (3, 1, win_h)) for x in (win_x - 3, win_x + win_w)]
     parts += [PlasticBlock((win_x - 3, y - 1, z), _BEZEL_COLOR, (win_w + 6, 1, 1)) for z in (win_z - 1, win_z + win_h)]
-    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 1, board_h)))
+    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 2, board_h)))
 
     # The pins are the gates of the inputs, NOR over OR, one block apart, on the lower edge of the board
     pin_x = {pin: middle - (len(pins) - 1) // 2 + k for k, pin in enumerate(pins)}
@@ -194,7 +194,7 @@ def _small_module(pos, bits, cursor, width, height, backlight, backlight_color):
         at = edge + width
     lines_up = round(2 * (win_z + 1.1 - (board_z + 2.5)) / line)  # empty lines push it down; capitals are 0.1 higher
     parts.append(SmallDigitalSign((win_x - 3, y, win_z), "FFFFFF", "\n" * lines_up + names))
-    return window, parts, inputs, (Pos(board_x, y + 2, board_z), board_w, board_h)
+    return window, parts, inputs, (Pos(board_x, y + 3, board_z), board_w, board_h)
 
 
 def sign_segment_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
@@ -263,7 +263,7 @@ def sign_segment_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequen
         _inputs(*spots, switches, paint=_PIN_COLOR)
     odd = len(glyphs) % 2
     if doglitchweld:
-        places = repeat(Pos(window.pos.x - 2, pos.y, pos.z))  # inside the bezel
+        places = repeat(Pos(pos.x + 1, pos.y + 1, pos.z))  # inside the board, behind the window
     else:  # by rows from the lowest corner of the box. The first ones are the timers, 2 blocks tall
         origin, box_width, box_height = behind
         places = (origin + (x, layer, z) for layer in count() for z in range(box_height) for x in range(box_width)

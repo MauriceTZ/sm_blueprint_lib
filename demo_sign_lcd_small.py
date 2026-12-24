@@ -21,8 +21,8 @@ for sign_character_screen works here too, without D7, if the strokes are even (t
 What to look at:
 - The initial text should show as soon as it's placed: the lift places blueprints with every gate off, and
   two gates turn its strokes on.
-- The strokes of a letter should meet at its corners, all along each row of "Sign LCD small letters".
-- The letters should be right on the surface of the window, and each label right over its pin.
+- The bodies of the signs are inside the left bar of the bezel, which is no deeper than them: nothing of
+  them should show through it.
 """
 import argparse
 from collections import Counter

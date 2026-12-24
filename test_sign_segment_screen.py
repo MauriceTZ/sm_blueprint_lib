@@ -163,13 +163,16 @@ def test_layout():
             parts, weld = bp.bodies[0].childs, options.get("doglitchweld", True)
             spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
             check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
-            # The signs share blocks between them, and so does the glitch-welded logic, all inside the bezel
+            # The signs share blocks between them, inside the left bar of the bezel, and so does the glitch-welded
+            # logic, inside the board and with something in front
             tags = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
             piles = [[*screen.signs.flat, *(screen.cursor_signs.flat if screen.cursor else [])], tags] + ([screen.logic] if weld else [])
-            bars = set().union(*(cells_of(p) for p in screen.module if isinstance(p, PlasticBlock) and p.bounds.y == 2))
+            solid = [cells_of(p) for p in [screen.backdrop, *screen.module] if hasattr(p, "bounds")]
             for pile in piles:
                 for p in {type(p): p for p in pile}.values():
-                    check(cells_of(p) | {(x, y - 1, z) for x, y, z in cells_of(p)} <= bars, f"{label}: a {type(p).__name__} sticks out of the bezel")
+                    check(any(cells_of(p) <= block for block in solid), f"{label}: a {type(p).__name__} isn't inside a block")
+                    around = [] if isinstance(p, SmallDigitalSign) else [-1, 1]
+                    check(all({(x, y + side, z) for x, y, z in cells_of(p)} <= set().union(*solid) for side in around), f"{label}: a {type(p).__name__} shows")
             piled = {id(p) for pile in piles for p in pile}
             filled = Counter(cell for p in parts if id(p) not in piled for cell in cells_of(p))
             check(max(filled.values()) == 1, f"{label}: parts overlap")
