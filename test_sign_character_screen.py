@@ -409,15 +409,14 @@ def test_small_module():
             parts, weld = bp.bodies[0].childs, options.get("doglitchweld", True)
             spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
             check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
-            # The signs share blocks between them, inside the left side of the bezel, and so does the glitch-welded logic,
-            # inside the board and with something in front
+            # The signs share blocks between them, inside the left side of the bezel and with a block of it in front, and so
+            # does the glitch-welded logic
             [tags] = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
             signs = [tags, *screen.signs.flat, *(screen.cursor_signs.flat if screen.cursor else [])]
             blocks = [p for p in [screen.backdrop, *screen.module] if isinstance(p, PlasticBlock)]
-            solid, bezel = (set().union(*(cells_of(p) for p in some)) for some in (blocks, [p for p in blocks[1:] if p.pos.y == 4]))
-            check(all(cells_of(p) <= bezel for p in signs), f"{label}: a sign outside the bezel")
-            hidden = {(x, y + side, z) for x, y, z in cells_of(screen.logic[0]) for side in (-1, 0, 1)}
-            check(not weld or hidden <= solid, f"{label}: the logic shows")
+            bezel = set().union(*(cells_of(p) for p in blocks if p.bounds.y == 2))
+            check(all({(x, y + side, z) for x, y, z in cells_of(p) for side in (-1, 0)} <= bezel for p in signs + (screen.logic if weld else [])),
+                  f"{label}: signs or logic outside the bezel")
             piled = {id(p) for p in signs + (screen.logic if weld else [])}
             filled = Counter(cell for p in parts if id(p) not in piled for cell in cells_of(p))
             check(max(filled.values()) == 1, f"{label}: parts overlap")
@@ -431,7 +430,7 @@ def test_small_module():
             over = [p for p in parts if id(p) not in {id(q) for q in under} and not {(x, z) for x, _, z in cells_of(p)} <= behind]
             check(not over, f"{label}: {len(over)} parts stick out from the board")
             if (ncols, nrows) == (16, 2):
-                check((board.bounds.x, board.bounds.z) == (17, {"small": 9, "tiny": 8}[options["pixels"]]), f"{label}: a board of {board.bounds}")
+                check((board.bounds.x, board.bounds.z) == (17, {"small": 10, "tiny": 9}[options["pixels"]]), f"{label}: a board of {board.bounds}")
             bits = [*zip(screen.char_input, screen.char_switches), *zip(screen.index_input, screen.index_switches)]
             check(all((n.pos.x, n.pos.z - 1) == (o.pos.x, o.pos.z) == (s.pos.x, s.pos.z + 1) for (n, o), s in bits), f"{label}: each switch under its gates")
             code, index = ([o.pos.x for _, o in gates[::-1]] for gates in (screen.char_input, screen.index_input))
@@ -444,7 +443,8 @@ def test_small_module():
                     seen.add(cell)
                     todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
             check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
-            # Each label over its pin, between it and the bezel
+            # Each label over its pin, with a block between it and the bezel, which sticks out
+            check(min(z for _, _, z in bezel) == screen.char_input[0, 0].pos.z + 3, f"{label}: the bezel hides the labels")
             px, (*empty, names) = PX_BLOCKS["small"], tags.text.split("\n")
             pins = {f"D{b}": o.pos.x for b, (_, o) in enumerate(screen.char_input)} | {"E": screen.write.pos.x} \
                 | {f"A{b}": o.pos.x for b, (_, o) in enumerate(screen.index_input)} | ({"CUR": screen.cursor.pos.x} if screen.cursor else {})

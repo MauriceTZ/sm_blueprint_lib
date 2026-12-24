@@ -19,7 +19,7 @@ logic is in one block inside the bezel, or with --spread in a box behind the boa
 
 "Sign LCD test small" and "Sign LCD test tiny" are the same screen with pixels 6 and about 8 times
 smaller: squares made of combining marks, and round dots, by turns "." "\u2e33" and "\u00b7", which
-have the same dot at three heights. Their modules are 17x9 and 17x8 blocks instead of 67x32.
+have the same dot at three heights. Their modules are 17x10 and 17x9 blocks instead of 67x32.
 
 What to look at: the letters should be solid, centered in the window and right on its surface, also
 seen from the side, and each label right over its pin. The cursor should follow the position. The
@@ -32,6 +32,7 @@ Seen in game:
   didn't show, and was fine when the same blueprint was placed again.
 - The rows of small pixels are even, within a tenth of a px of the font (a pixel is 9x11.2 px), with
   signs at three heights and empty lines above or below their dot.
+- The screen of a sign shows through a block that is no deeper than the sign, so the bezel sticks out.
 - With a counter wired to the pins (--no-switches) that writes the 256 codes, one every 6 ticks, all
   of them come out right, with the cursor under each one. In a video of it, every frame is, pixel by
   pixel, what LogicSimulator says, also while a character is being written.
@@ -96,7 +97,7 @@ def command_line():
                         help="look: blue with white letters, green with black ones, or none for letters on a plain "
                              "backdrop (default: %(default)s)")
     parser.add_argument("--pixels", choices=PIXELS, nargs="+", default=["large"], metavar="SIZE",
-                        help="size of the pixels: large (a 16x2 module is 67x32 blocks), small (17x9) or tiny (17x8, "
+                        help="size of the pixels: large (a 16x2 module is 67x32 blocks), small (17x10) or tiny (17x9, "
                              "round dots); more than one makes a blueprint of each (default: large)")
     parser.add_argument("--cols", type=size, default=16, metavar="N", help="characters per row (default: %(default)s)")
     parser.add_argument("--rows", type=size, default=2, metavar="N", help="rows of characters (default: %(default)s)")

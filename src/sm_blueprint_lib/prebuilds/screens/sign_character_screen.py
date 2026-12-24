@@ -369,26 +369,25 @@ def _lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight
 
 
 def _small_lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight_color):
-    """The same as _lcd_module, but as small as its pins allow: they are side by side, the bezel is level with
-    the window and the board has no holes. The text is centered on a sign at pos, or half a block over it if the
-    window is an odd number of blocks tall. The left side of the bezel, 3 blocks wide, hides Small signs up to a
-    block over or under pos: on a screenshot of the game, their bodies are 0.02 blocks inside their cells on every
-    side, the front too. Glitch-welded logic fits in the front half of the board, behind the window."""
+    """The same as _lcd_module, but as small as its pins allow: they are side by side, and the board has no holes. The
+    text is centered on a sign at pos, or half a block over it if the window is an odd number of blocks tall. The left
+    side of the bezel, 3 blocks wide, hides Small signs up to a block over or under pos."""
     pins = [f"D{b}" for b in reversed(range(8))] + ["E"] + ["CUR"] * cursor + [f"A{b}" for b in reversed(range(bits))]
     # Everything is centered on the block at pos.x + 1: odd widths
     middle = pos.x + 1
     win_w, win_h = math.ceil(text_width + 1) | 1, math.ceil(text_height + 0.6)
     win_x, win_z = middle - win_w // 2, pos.z + 1 - win_h // 2
     half = max(win_w // 2 + 3, len(pins) // 2) + 1  # of the board
-    board_x, board_z, board_w, board_h = middle - half, win_z - 4, 2 * half + 1, win_h + 6
+    board_x, board_z, board_w, board_h = middle - half, win_z - 5, 2 * half + 1, win_h + 7
 
-    # From the front: the bezel, the window, the signs and the pins fill y - 1, and the board y and y + 1. The
-    # text of the signs shows right in front of the window
+    # From the front: the bezel fills y - 2 and y - 1, the window, the signs and the pins y - 1, and the board y. The
+    # text of the signs shows right in front of the window. The bezel can't be level with it: seen in game, the
+    # screen of a sign shows through a block that is no deeper than it
     y = pos.y
     window = backlight((win_x, y - 1, win_z), backlight_color, (win_w, 1, win_h))
-    parts = [PlasticBlock((x, y - 1, win_z), _BEZEL_COLOR, (3, 1, win_h)) for x in (win_x - 3, win_x + win_w)]
-    parts += [PlasticBlock((win_x - 3, y - 1, z), _BEZEL_COLOR, (win_w + 6, 1, 1)) for z in (win_z - 1, win_z + win_h)]
-    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 2, board_h)))
+    parts = [PlasticBlock((x, y - 2, win_z), _BEZEL_COLOR, (3, 2, win_h)) for x in (win_x - 3, win_x + win_w)]
+    parts += [PlasticBlock((win_x - 3, y - 2, z), _BEZEL_COLOR, (win_w + 6, 2, 1)) for z in (win_z - 1, win_z + win_h)]
+    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 1, board_h)))
 
     # The pins are the gates of the inputs, NOR over OR, on the lower edge of the board
     pin_x = {pin: middle - (len(pins) - 1) // 2 + k for k, pin in enumerate(pins)}
@@ -397,8 +396,8 @@ def _small_lcd_module(pos, bits, cursor, text_width, text_height, backlight, bac
     inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1:],
               spots("CUR")[1:] if cursor else None)
 
-    # Their labels, in the row between them and the bezel: all in one sign, inside the left bar. In px, from
-    # its center, the text starts half the width of its letters to the left
+    # Their labels, right over them and a block under the bezel, which would hide them from above: all in one sign,
+    # inside its left side. In px, from its center, the text starts half the width of its letters to the left
     px, line = PX_BLOCKS["small"], LINE_BLOCKS["small"]
     widths = [sum(_LETTER_PX.get(char, CELL_PX) for char in pin) for pin in pins]
     at, names = -sum(widths) / 2, ""
@@ -408,7 +407,7 @@ def _small_lcd_module(pos, bits, cursor, text_width, text_height, backlight, bac
         at = edge + width
     lines_up = round(2 * (win_z + 1.1 - (board_z + 2.5)) / line)  # empty lines push it down; capitals are 0.1 higher
     parts.append(SmallDigitalSign((win_x - 3, y, win_z), "FFFFFF", "\n" * lines_up + names))
-    return window, parts, inputs, (Pos(board_x, y + 3, board_z), board_w, board_h)
+    return window, parts, inputs, (Pos(board_x, y + 2, board_z), board_w, board_h)
 
 
 @dataclass
@@ -523,7 +522,8 @@ def _small_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, k
         draws.append([sign(under + 8 - y, left + x * kind.pitch) for stroke in strokes for x, y in _pixels(stroke)])
         if cursor:
             draws[k].append(sign(under, left + line_x, (line, line_height)))
-    return _Layout(draws, window, others, spots, Pos(pos.x + 1, pos.y + 1, pos.z), behind, pixel)
+    weld_pos = Pos(window.pos.x - 2, pos.y, pos.z)  # in the core of the bezel
+    return _Layout(draws, window, others, spots, weld_pos, behind, pixel)
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
@@ -550,7 +550,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         default, "DF7F01", shows cyan letters (the paint gun's orange is "DF7F00"). None: the
         module's, or cyan without one.
     pixels: their size: "large", 0.48 x 0.6 blocks, "small", 0.08 x 0.1, or "tiny", 0.063 x 0.067
-        and round. A 16x2 module is 67x32, 17x9 or 17x8 blocks. Small and tiny ones need a
+        and round. A 16x2 module is 67x32, 17x10 or 17x9 blocks. Small and tiny ones need a
         module, whose window can be half a block higher than a sign at pos, and take a sign for
         each pixel that some character of the charset uses.
     module: dress it as an LCD 1602A module with a "blue" backlight (white letters) or a "green"
@@ -579,7 +579,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     backdrop: without a module, color of the block right behind the text (None: no block, and
         the panel isn't attached to the signs).
     logic_pos: where the glitch-welded logic goes, or its lowest corner if it spreads (default:
-        inside the module, or right behind the rest).
+        inside the bezel, or right behind the rest).
     panel_pos: without a module, where the gates to write with go: the position of the Switch of
         the code's high bit, the lower left part of their panel (default: right below the
         backdrop, centered).

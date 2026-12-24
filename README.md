@@ -176,8 +176,8 @@ sm.connect(cursor_signal, screen.cursor)           # shows a cursor at that posi
 | pixels | size of each one | 16x2 module | what draws it |
 |---|---|---|---|
 | `"large"` (default) | 0.48 x 0.6 blocks | 67x32 | a solid rectangle; a row of pixels is a line of text |
-| `"small"` | 0.08 x 0.1 blocks | 17x9 | a solid square of combining marks, 6 rows of pixels per line |
-| `"tiny"` | 0.063 x 0.067 blocks | 17x8 | the round dot of `.`, `⸳` (U+2E33) or `·`, the same one at three heights; 9 rows per line, so a character takes a line |
+| `"small"` | 0.08 x 0.1 blocks | 17x10 | a solid square of combining marks, 6 rows of pixels per line |
+| `"tiny"` | 0.063 x 0.067 blocks | 17x9 | the round dot of `.`, `⸳` (U+2E33) or `·`, the same one at three heights; 9 rows per line, so a character takes a line |
 
 Rows get closer than lines with signs at three heights, a block apart, and an empty line above or below the dot, which moves it half a line. Small and tiny pixels need a `module` and a sign each, so a short `charset` doesn't save as much: A-Z and 0-9, or just digits, take as many as ASCII.
 
