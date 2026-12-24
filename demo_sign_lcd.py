@@ -2,24 +2,36 @@
 1602 LCDs) drawn as a dot matrix of glitch-welded Digital Signs, dressed as an LCD 1602A module.
 
 Run it from the repository root:
-    python demo_sign_lcd.py             -> blueprint "Sign LCD test"
-    python demo_sign_lcd.py --help      its options: look, size, colors...
+    python demo_sign_lcd.py                  -> blueprint "Sign LCD test tiny"
+    python demo_sign_lcd.py --pixels large   -> blueprint "Sign LCD test"
+    python demo_sign_lcd.py --help           its options: look, size, colors...
 The blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
 
-"Sign LCD test": a 16x2 screen that starts with "Hola mundo! 1602" / "Carteles LCD áñ°". To write
-a character, on the switches below the pins: set its code on D7-D0 (red; "A" is 65, 01000001, so
-D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the bottom one), then
-press the button of E (white). It flickers for 4 ticks before its new shape. CUR (cyan) shows the
-cursor, a line under the character at that position; --no-cursor leaves it out. --no-switches leaves
-the switches and the button out, to use your own circuit: each signal goes to the lower gate of its
-pin, and a pin with nothing wired to it is a 0. The rest of the logic is in one block inside the
-bezel, or with --spread in a box behind the board, one gate per block.
+"Sign LCD test tiny" is a 16x2 screen in a module of 17x9 blocks. Its pixels are round dots: by
+turns ".", "\u2e33" and "\u00b7", which have the same one at three heights. "Sign LCD test" is the
+same screen about 8 times larger, 67x32 blocks, with a solid rectangle for each pixel.
 
-What to look at: the letters should be solid, centered in the window and right on its surface, also
-seen from the side, and each label right over its pin. The cursor should follow the position.
+They start blank. To write a character, use the switches on the pins: set its code on D7-D0 (red;
+"A" is 65, 01000001, so D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the
+bottom one), then press the button of E (white). It flickers for 4 ticks before its new shape. CUR
+(cyan) shows the cursor, a line under the character at that position; --no-cursor leaves it out.
+--no-switches leaves the switches and the button out, to use your own circuit: each signal goes to
+the lower gate of its pin, and a pin with nothing wired to it is a 0. The rest of the logic is in one
+block inside the bezel, or with --spread in a box behind the board, one gate per block.
+
+What to look at: the letters should be even, centered in the window and right on its surface, also
+seen from the side, and each label right over its pin. The cursor should follow the position. Each
+switch should stand on the front of the lower gate of its pin, with its green light at the top.
 
 Seen in game:
+- The first time the game loads a blueprint, its gates don't start working all at once, and their
+  order changes: a text that a pulse turned on in the first tick came out with random pixels missing,
+  or didn't show, and was fine when the same blueprint was placed again. So wait a few seconds before
+  writing on a screen just placed, and don't count on what a circuit does in its first ticks.
+- Signs at three heights, and empty lines above or below a dot, put rows of pixels where the font
+  says, within a tenth of its px (measured with dots of 9x11.2 px made of combining marks).
+- The screen of a sign shows through a block that is no deeper than the sign, so the bezel sticks out.
 - With a counter wired to the pins (--no-switches) that writes the 256 codes, one every 6 ticks, all
   of them come out right, with the cursor under each one. In a video of it, every frame is, pixel by
   pixel, what LogicSimulator says, also while a character is being written.
@@ -42,11 +54,9 @@ from collections import Counter
 from src.sm_blueprint_lib import *
 
 ORANGE = "DF7F01"  # the signs' default color: shows the text cyan
+PIXELS = ["tiny", "large"]
 CHARSETS = {"all": None, "ascii": "".join(map(chr, range(33, 127))),
             "alnum": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "digits": "0123456789"}
-MESSAGES = {"ascii": ["Hola mundo! 1602", "Carteles LCD :-)"], "alnum": ["HOLA MUNDO 1602", "CARTELES LCD"],
-            "digits": ["0123456789 1602", "31415926535"]}
-MESSAGE = ["Hola mundo! 1602", "Carteles LCD \u00e1\u00f1\u00b0"]
 
 
 # ---------------------------------------------------------------------------
@@ -54,10 +64,11 @@ MESSAGE = ["Hola mundo! 1602", "Carteles LCD \u00e1\u00f1\u00b0"]
 # ---------------------------------------------------------------------------
 
 DESCRIPTION = """\
-Builds the blueprint "Sign LCD test": a character screen made of Digital Signs, dressed as an
-LCD 1602A module. It is saved into Scrap Mechanic's blueprint folder, over the last one."""
+Builds the blueprint "Sign LCD test tiny": a character screen made of Digital Signs, dressed as an
+LCD 1602A module, that starts blank. With --pixels large, "Sign LCD test". It is saved into Scrap
+Mechanic's blueprint folder, over the last one."""
 HOW_TO = """\
-to write a character in game, with the switches below the pins:
+to write a character in game, with the switches on the pins:
   1. set its code on D7-D0 (red), the highest bit on the left: "A" is 65, 01000001
   2. set its position on the A pins (yellow): 0 is the top left one, and on a screen of 16
      columns the second row starts at 16
@@ -71,7 +82,8 @@ for 7 ticks from then.
 examples:
   python demo_sign_lcd.py --module green --no-switches
   python demo_sign_lcd.py --cols 20 --rows 4 --charset ascii
-  python demo_sign_lcd.py --color Red,Yellow --backlight Concrete_Block_1"""
+  python demo_sign_lcd.py --color Red,Yellow --backlight Concrete_Block_1
+  python demo_sign_lcd.py --pixels large --charset digits"""
 
 
 def command_line():
@@ -79,7 +91,10 @@ def command_line():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--module", choices=[*MODULE_COLORS, "none"], default="blue",
                         help="look: blue with white letters, green with black ones, or none for letters on a plain "
-                             "backdrop (default: %(default)s)")
+                             "backdrop, only with large pixels (default: %(default)s)")
+    parser.add_argument("--pixels", choices=PIXELS, default="tiny",
+                        help="their size: a 16x2 module is 17x9 blocks with tiny ones, which are round dots, and 67x32 "
+                             "with large ones, solid rectangles (default: %(default)s)")
     parser.add_argument("--cols", type=size, default=16, metavar="N", help="characters per row (default: %(default)s)")
     parser.add_argument("--rows", type=size, default=2, metavar="N", help="rows of characters (default: %(default)s)")
     parser.add_argument("--charset", choices=CHARSETS, default="all",
@@ -92,12 +107,13 @@ def command_line():
                         help="type of block of the module's window (default: Plastic_Block); --backlight list shows "
                              "them all")
     parser.add_argument("--dot", metavar="TEXT",
-                        help="characters that draw each pixel, such as 88, instead of a solid rectangle")
+                        help="characters that draw each pixel, such as 88, instead of a solid rectangle; only with "
+                             "large pixels")
     parser.add_argument("--spread", action="store_true",
                         help="put the logic in a box behind the screen, one gate per block, instead of all of it in "
                              "one block")
     parser.add_argument("--no-switches", action="store_false", dest="switches",
-                        help="leave out the switches and the button below the pins, to use your own circuit")
+                        help="leave out the switches and the button on the pins, to use your own circuit")
     parser.add_argument("--no-cursor", action="store_false", dest="cursor",
                         help="leave out the cursor and its pin, CUR; it takes a sign and a gate per character")
     return parser
@@ -146,50 +162,44 @@ def block_type(name):
 # Blueprint
 # ---------------------------------------------------------------------------
 
-def screen_blueprint(ncols, nrows, charset="all", spread=False, **options):
-    message = MESSAGES.get(charset, MESSAGE)
-    text = [message[r % len(message)][:ncols] for r in range(nrows)]
+def screen_blueprint(name, ncols, nrows, charset="all", spread=False, **options):
     if options.get("color"):
         options["color"] = [options["color"][r % len(options["color"])] for r in range(nrows)]
-    options.update(text=text, charset=CHARSETS[charset], doglitchweld=not spread)
+    options.update(charset=CHARSETS[charset], doglitchweld=not spread)
     # Build it at z = 0 to see how far down it goes, and then with its lowest part on the ground
     trial = Blueprint()
     sign_character_screen(trial, ncols, nrows, **options)
     z = -min(part.pos.z for part in trial.bodies[0].childs)
-    if options.get("module", "blue") is None:
+    if options["module"] is None:
         z += 2  # labels
     bp = Blueprint()
     screen = sign_character_screen(bp, ncols, nrows, (0, 0, z), **options)
-    if options.get("module", "blue") is None:
-        # Labels under the panel, which ends in the switches or, without them, in the gates: Small
-        # signs, 3x2 blocks (a module has its own)
-        lowest = [screen.char_input[-1, 1], screen.index_input[-1, 1], screen.write, screen.cursor]
-        if options.get("switches", True):
-            lowest = [screen.char_switches[-1], screen.index_switches[-1], screen.write_button, screen.cursor_switch]
-        char, index, write = (part.pos for part in lowest[:3])
+    if options["module"] is None:
+        # Labels under the gates of the panel: Small signs, 3x2 blocks (a module has its own)
+        char, index, write = (gate.pos for gate in (screen.char_input[-1, 1], screen.index_input[-1, 1], screen.write))
         index_x = index.x + (len(screen.index_input) - 3) // 2
         write_x = max(write.x - 1, index_x + 3)
         bp.add(SmallDigitalSign(char + (2, 0, -2), ORANGE, "char"),
                SmallDigitalSign((index_x, index.y, index.z - 2), ORANGE, "index"),
                SmallDigitalSign((write_x, write.y, write.z - 2), ORANGE, "write"))
         if screen.cursor:
-            cursor = lowest[3].pos
+            cursor = screen.cursor.pos
             bp.add(SmallDigitalSign((max(cursor.x - 1, write_x + 3), cursor.y, cursor.z - 2), ORANGE, "cursor"))
 
     count = sum(1 for _ in bp.bodies[0].childs)
     gates = sum(1 for p in bp.bodies[0].childs if isinstance(p, LogicGate))
     signs = screen.signs.size + (screen.cursor_signs.size if screen.cursor else 0)
-    print(f"Sign LCD test: {ncols}x{nrows} characters, {screen.size[0]}x{screen.size[1]} pixels, "
-          f"{signs} signs, {gates} gates, {count} parts")
-    return bp, screen, text
+    print(f"{name}: {ncols}x{nrows} characters, {screen.size[0]}x{screen.size[1]} pixels, {signs} signs, {gates} "
+          f"gates, {count} parts")
+    return bp, screen
 
 
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
 
-def check_texts(screen, dot):
-    """Every sign draws the dots of its stroke, in as many lines as the rest."""
+def check_large_texts(screen, dot):
+    """Large pixels: every sign draws the dots of its stroke, in as many lines as the rest."""
     signs = {n: {s.text.count(dot) for s in screen.signs[..., n].flat} for n in range(len(screen.strokes))}
     assert all(signs[n] == {len(stroke)} for n, stroke in enumerate(screen.strokes)), "a sign doesn't draw its stroke"
     every, extra = list(screen.signs.flat), ""
@@ -202,15 +212,36 @@ def check_texts(screen, dot):
           f"and up to {max(map(len, texts))} characters")
 
 
+def check_tiny_texts(screen):
+    """Tiny pixels: a sign for each one, all inside the left side of the bezel, at up to three heights."""
+    signs, extra, window = list(screen.signs.flat), "", screen.backdrop.pos
+    assert all(len(stroke) == 1 for stroke in screen.strokes), "a sign with more than a pixel"
+    assert all(len(s.text.split()) == 1 for s in signs), "a sign that draws more than a dot"
+    if screen.cursor:
+        signs, extra = signs + list(screen.cursor_signs.flat), " and 1 for the cursor"
+    spots = {(s.pos.x, s.pos.y, s.pos.z) for s in signs}
+    assert len(spots) <= 3 and {spot[:2] for spot in spots} == {(window.x - 3, window.y + 1)}, "signs out of the bezel"
+    lines, chars = max(s.text.count("\n") + 1 for s in signs), max(len(s.text) for s in signs)
+    print(f"  texts: {len(screen.strokes)} signs per character{extra}, in {len(spots)} spots one over another, with up "
+          f"to {lines} lines and {chars} characters")
+
+
 def check_layout(screen, spread):
-    """The gates of the inputs and the switches have a block each; the other gates share one, unless they spread."""
-    panel = [*screen.char_input.flat, *screen.index_input.flat, *screen.char_switches, *screen.index_switches]
-    panel += [p for p in (screen.write, screen.write_button, screen.cursor, screen.cursor_switch) if p]
-    spots = Counter((p.pos.x, p.pos.y, p.pos.z) for p in panel + screen.logic)
+    """The gates of the inputs have a block each, and the switches stand on the front of them, on the lower gate of each
+    bit; the other gates share one block, unless they spread."""
+    lower = [*screen.char_input[:, 1], *screen.index_input[:, 1], screen.write] + [screen.cursor] * bool(screen.cursor)
+    drivers = [*screen.char_switches, *screen.index_switches, screen.write_button, screen.cursor_switch]
+    drivers = [driver for driver in drivers if driver]
+    gates = lower + [*screen.char_input[:, 0], *screen.index_input[:, 0]]
+    spots = Counter((g.pos.x, g.pos.y, g.pos.z) for g in gates + screen.logic)
+    assert all(spots[g.pos.x, g.pos.y, g.pos.z] == 1 for g in gates), "two input gates share a block"
+    assert len(drivers) in (0, len(lower)), f"{len(drivers)} switches for {len(lower)} pins"
+    assert all(d.pos == g.pos + (0, -1, 1) and (d.xaxis, d.zaxis) == (1, -3) for d, g in zip(drivers, lower)), \
+        "a switch that doesn't stand on its gate"
     used = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
-    assert all(spots[p.pos.x, p.pos.y, p.pos.z] == 1 for p in panel), "two input parts share a block"
     assert len(used) == (len(screen.logic) if spread else 1), f"logic in {len(used)} blocks"
-    print(f"  inputs: {len(panel)} parts, one per block; the other {len(screen.logic)} gates in {len(used)} block(s)")
+    print(f"  inputs: {len(gates)} gates, one per block, with {len(drivers) or 'no'} switches and buttons on them; the "
+          f"other {len(screen.logic)} gates in {len(used)} block(s)")
 
 
 def controls(bp, screen):
@@ -230,16 +261,15 @@ def controls(bp, screen):
     return copy, code, position, button, cursor
 
 
-def check_writes(bp, screen, text, charset="all"):
-    """Writes characters with switches and a button, then compares every pixel."""
-    ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
-    shown = [list(line.ljust(ncols)) for line in text]
+def check_writes(bp, screen, charset="all"):
+    """Places the screen, writes characters with switches and a button, and compares every pixel."""
+    nrows, ncols = screen.signs.shape[:2]
+    shown = [[" "] * ncols for _ in range(nrows)]  # it starts blank
     tried, code, position, button, _ = controls(bp, screen)
-    sim = LogicSimulator(tried)
-    t = 10
+    sim, t = LogicSimulator(tried, placed=True), 5
     count = ncols * nrows
     chars = CHARSETS[charset] or "A\u00e9B#"
-    writes = [(0, chars[0]), (count - 1, chars[1]), (0, chars[2]), (min(5, count - 1), " "), (count // 2, chars[3])]
+    writes = [(0, chars[0]), (count - 1, chars[1]), (0, chars[2]), (count - 1, " "), (count // 2, chars[3])]
     for index, char in writes:
         for b, switch in enumerate(code):
             sim.set_input(switch, bool(ord(char) >> b & 1), t)
@@ -258,13 +288,13 @@ def check_writes(bp, screen, text, charset="all"):
             wrong += len(on ^ {(x, y) for y in range(8) for x in range(5) if rows[y] >> (4 - x) & 1})
     assert wrong == 0, f"{wrong} pixels wrong after the writes"
     whose = "its" if tried is bp else "other"
-    print(f"  {len(writes)} writes simulated with {whose} switches and button: every pixel right")
+    print(f"  {len(writes)} writes simulated from blank with {whose} switches and button: every pixel right")
 
 
 def check_cursor(bp, screen):
     """Moves the cursor around, and turns it off."""
     tried, _, position, _, cursor = controls(bp, screen)
-    sim, count, t = LogicSimulator(tried), screen.cursor_gates.size, 10
+    sim, count, t = LogicSimulator(tried, placed=True), screen.cursor_gates.size, 10
     for index, on in ((0, True), (count - 1, True), (count // 2, True), (0, False)):
         for b, switch in enumerate(position):
             sim.set_input(switch, bool(index >> b & 1), t)
@@ -296,19 +326,27 @@ def save(name, bp):
 
 
 def main():
-    args = command_line().parse_args()
-    options = {"module": None if args.module == "none" else args.module, "switches": args.switches,
-               "cursor": args.cursor}
-    for name in ("backlight", "color", "dot"):  # the library has its own defaults for these
-        if getattr(args, name):
-            options[name] = getattr(args, name)
-    bp, screen, text = screen_blueprint(args.cols, args.rows, args.charset, args.spread, **options)
-    check_texts(screen, options.get("dot") or (GRID_DOT if any(len(s) > 1 for s in screen.strokes) else SOLID_DOT))
+    parser = command_line()
+    args = parser.parse_args()
+    if args.pixels == "tiny" and (args.module == "none" or args.dot):
+        parser.error("--module none and --dot need --pixels large")
+    options = {"pixels": args.pixels, "module": None if args.module == "none" else args.module,
+               "switches": args.switches, "cursor": args.cursor}
+    for option in ("backlight", "color", "dot"):  # the library has its own defaults for these
+        if getattr(args, option):
+            options[option] = getattr(args, option)
+    name = "Sign LCD test tiny" if args.pixels == "tiny" else "Sign LCD test"
+    bp, screen = screen_blueprint(name, args.cols, args.rows, args.charset, args.spread, **options)
+    if args.pixels == "tiny":
+        check_tiny_texts(screen)
+    else:
+        several = any(len(stroke) > 1 for stroke in screen.strokes)
+        check_large_texts(screen, args.dot or (GRID_DOT if several else SOLID_DOT))
     check_layout(screen, args.spread)
-    check_writes(bp, screen, text, args.charset)
+    check_writes(bp, screen, args.charset)
     if args.cursor:
         check_cursor(bp, screen)
-    save("Sign LCD test", bp)
+    save(name, bp)
 
 
 if __name__ == "__main__":

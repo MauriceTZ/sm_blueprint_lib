@@ -16,6 +16,12 @@ Timing model (the same one the prebuilds assume):
   unless it is driven with set_input() / press().
 - Parts without outputs (Totebot heads, lights, ...) are not simulated; watch the part
   that drives them instead.
+- Parts start in the state saved in the blueprint (`active`). The game doesn't when the lift
+  places it: every part starts off, so an XOR gate wired to itself forgets what it was saved
+  with, and a NOR gate takes a tick to turn on. placed=True starts like that.
+- The first time the game loads a blueprint, its gates don't start working all at once, but one
+  by one and in any order: until then they stay as they are, whatever their inputs. load_ticks
+  simulates it: each part starts at a random tick up to that one (seed picks another order).
 
 Example:
     sim = LogicSimulator(bp)
@@ -25,6 +31,7 @@ Example:
 """
 import heapq
 import json
+import random
 from collections import defaultdict
 from typing import Any, Iterable
 
@@ -52,7 +59,7 @@ def _part_id(part: Any) -> int:
 
 
 class LogicSimulator:
-    def __init__(self, blueprint: Blueprint | str | dict):
+    def __init__(self, blueprint: Blueprint | str | dict, placed: bool = False, load_ticks: int = 0, seed: int = 0):
         if isinstance(blueprint, Blueprint):
             blueprint = dump_string_from_blueprint(blueprint)
         if isinstance(blueprint, str):
@@ -82,7 +89,7 @@ class LogicSimulator:
                     self.kind[pid] = _INPUT
                 else:
                     self.kind[pid] = _OTHER
-                self.out[pid] = bool(controller.get("active", False))
+                self.out[pid] = bool(controller.get("active", False)) and not placed
                 for target in targets:
                     self.children[pid].append(target)
                     self.parents[target].append(pid)
@@ -103,10 +110,18 @@ class LogicSimulator:
         self._timer_input: dict[int, bool] = {}
 
         # Let every gate and timer settle from its initial state (e.g. a NAND with
-        # its inputs off turns on at tick 1)
+        # its inputs off turns on at tick 1), once it starts working
+        self._starts: dict[int, int] = {}
+        self._starting: dict[int, list[int]] = defaultdict(list)
+        order = random.Random(seed)
         for pid, kind in self.kind.items():
             if kind in (_GATE, _TIMER):
-                self._evaluate(pid, 0)
+                start = self._starts[pid] = order.randint(0, load_ticks)
+                self._starting[start].append(pid)
+        for pid in self._starting.pop(0, []):
+            self._evaluate(pid, 0)
+        for tick in self._starting:
+            self._at(tick)
 
     # -- driving inputs ------------------------------------------------------
 
@@ -143,6 +158,7 @@ class LogicSimulator:
                     if pid in watched:
                         history[pid].append((t, value))
             affected = {child for pid in changed for child in self.children[pid]}
+            affected.update(self._starting.pop(t, []))
             for pid in affected:
                 self._evaluate(pid, t)
             self.tick = t
@@ -150,13 +166,19 @@ class LogicSimulator:
 
     # -- internals -----------------------------------------------------------
 
-    def _schedule(self, tick: int, pid: int, value: bool):
+    def _at(self, tick: int) -> dict[int, bool]:
+        """The changes of a tick, which will be simulated."""
         if tick not in self._pending:
             self._pending[tick] = {}
             heapq.heappush(self._ticks, tick)
-        self._pending[tick][pid] = value
+        return self._pending[tick]
+
+    def _schedule(self, tick: int, pid: int, value: bool):
+        self._at(tick)[pid] = value
 
     def _evaluate(self, pid: int, t: int):
+        if t < self._starts.get(pid, 0):
+            return
         kind = self.kind.get(pid)
         inputs = self.parents[pid]
         if kind == _GATE:
