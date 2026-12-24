@@ -127,6 +127,18 @@ def test_single_frame():
     anim = sign_animation(bp, ["only"])
     on = timelines(bp, anim.switch, anim.stages, 10, 30, 60)
     check(on[0][15] and not on[0][40], "a single frame is on while enabled")
+    # More layers than a gate can turn on: more gates
+    for doglitchweld in (True, False):
+        bp, layers = Blueprint(), [(f"{k}", "FFFFFF") for k in range(600)]
+        anim = sign_animation(bp, [layers], doglitchweld=doglitchweld, align=False)
+        [signs], [drivers] = anim.frames, anim.drivers
+        check([sign.text for sign in signs] == [text for text, _ in layers] and len(drivers) == 3, f"600 layers: {len(signs)} signs, {len(drivers)} gates")
+        lit = [target.id for driver in drivers for target in driver.controller.controllers]
+        check(sorted(lit) == sorted(sign.controller.id for sign in signs), "a gate for each sign")
+        check(max(len(part.controller.controllers) for part in anim.logic) <= 255, "outputs of a gate")
+        check(len({(p.pos.x, p.pos.y, p.pos.z) for p in anim.logic}) == (2 if doglitchweld else 4), "where the gates are")
+        on = timelines(bp, anim.switch, drivers, 10, 30, 60)
+        check(all(shown[15] and not shown[40] for shown in on), "600 layers are on while enabled")
 
 
 def test_parts():
@@ -414,6 +426,9 @@ def test_shared_layers():
                 wanted = [(text, color, *(move[0] if move else (0, 0))) for text, color, *move in layers]
                 check([(s.text, s.color, s.pos.x, s.pos.z) for s in shown] == wanted, f"{name}: the signs of a frame")
             check_shown(bp, anim, 4, f"{name}, {d} ticks")
+            # In the blueprint, the ones that look alike are together, so that it takes less to place it
+            order = [(p.color, p.text) for p in bp.bodies[0].childs if isinstance(p, SmallDigitalSign)]
+            check(order == sorted(order) and len(order) == signs, f"{name}: the order of the signs in the blueprint")
     # Two frames of 1 tick, which play twice per loop
     bp = Blueprint()
     anim = sign_animation(bp, [[back, a], [back, b]], frame_ticks=1)

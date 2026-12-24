@@ -133,7 +133,7 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         logic_pos = sign_pos + (right, 1, 0)
     logic_pos = check_pos(logic_pos)
     n, d = len(layered), frame_ticks
-    weld = doglitchweld and n > 1
+    weld = doglitchweld and (n > 1 or len(layered[0]) > MAX_CONNECTIONS)
     count = 0
 
     def place():
@@ -155,17 +155,28 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
     if made_switch:
         _old_connect(made_switch, enable)
 
+    all_signs = []
+
     def make_signs(layers):
         made = [sign(sign_pos + (right, 0, up), layer_color, text) for text, layer_color, (right, up) in layers]
-        bp.add(made)
+        all_signs.extend(made)
         return made
+
+    def add_all():
+        # Signs that look alike together: the game compresses a blueprint to place it, and finds more in common
+        bp.add(sorted(all_signs, key=lambda sign: (sign.color, sign.text)))
+        bp.add(logic + ([made_switch] if made_switch else []))
 
     if n == 1:
         # A single frame: on while enabled
-        signs = [make_signs(layered[0])]
-        _old_connect(enable, signs[0])
-        bp.add(logic + ([made_switch] if made_switch else []))
-        return SignAnimation(signs, [enable], enable, made_switch, logic, d, 0, offset_blocks, [[enable]])
+        signs, drivers = make_signs(layered[0]), [enable]
+        if len(signs) > MAX_CONNECTIONS:
+            drivers = [new(LogicGate(place(), "FFFFFF", "or")) for _ in range(0, len(signs), MAX_CONNECTIONS)]
+            _old_connect(enable, drivers)
+        for i, driver in enumerate(drivers):
+            _old_connect(driver, signs[i * MAX_CONNECTIONS:(i + 1) * MAX_CONNECTIONS])
+        add_all()
+        return SignAnimation([signs], [enable], enable, made_switch, logic, d, 0, offset_blocks, [drivers])
 
     twice = loop and n * d == 2
     if twice:
@@ -228,7 +239,7 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         drivers = [[stage] for stage in stages]
         for stage, frame_signs in zip(stages, signs):
             _old_connect(stage, frame_signs)
-    bp.add(logic + ([made_switch] if made_switch else []))
+    add_all()
     if twice:
         signs, drivers, n = signs[:2], drivers[:2], 2
     return SignAnimation(signs, stages, enable, made_switch, logic, d, n * d if loop else 0, offset_blocks, drivers)

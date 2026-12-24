@@ -101,7 +101,7 @@ def _lz4_compress(src: bytes) -> bytes:
         if at <= last_start:
             length = max(match_end - at, 3)
             while at + length < end:
-                found = src.find(src[at:at + length + 1], max(0, at - 0xFFFF), at + length)
+                found = src.rfind(src[at:at + length + 1], max(0, at - 0xFFFF), at + length)
                 if found < 0:
                     break
                 length += 1

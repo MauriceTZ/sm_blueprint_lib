@@ -40,8 +40,8 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None, p
         speed) and the part to use.
     colors, gamma, black, dither, invert: as in image_to_pixels. By default, white and dark gray; with
         colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text.
-    steady: how much a part of the picture can change without being drawn again, 0-1 (see
-        animation_to_pixels). More makes a smaller blueprint.
+    steady: how much error is worth not drawing a part of the picture again, 0-1 (see animation_to_pixels). More makes a
+        smaller blueprint: check with packet_size(bp) that the game can place it.
     backdrop, bezel: the colors of the screen and of what goes around it.
     loop: start over after the last frame; else play once each time `enable` turns on.
     switch: also make a Switch on the front of `enable`, wired to it. Anything else can drive it too.

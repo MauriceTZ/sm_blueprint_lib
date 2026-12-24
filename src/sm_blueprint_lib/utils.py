@@ -16,6 +16,8 @@ from numpy import ndarray, array
 from .bases.parts.baseinteractablepart import BaseInteractablePart
 from .blueprint import Blueprint
 
+MAX_PACKET = 512 * 1024  # bytes: the game doesn't place a blueprint with a bigger packet_size()
+
 
 def load_blueprint(name: str):
     """Load a blueprint from a path file (normally a blueprint.json).
@@ -63,6 +65,63 @@ def dump_string_from_blueprint(bp: Blueprint):
         str: The json-formatted string.
     """
     return dumps(asdict(bp), sort_keys=True, separators=(',', ':'))
+
+
+def packet_size(bp: Blueprint | str) -> int:
+    """How many bytes the game sends to place a blueprint. If they are more than MAX_PACKET it doesn't place it, and
+    only its console says why, when it is started with -dev: "Sending packet is too large: 725637, limit: 524288".
+
+    It sends the JSON as LZ4_compress_default (lz4.org) leaves it, and 13 bytes more. This counts what that takes, step
+    by step: it gives the same numbers as the console, or a few bytes away for blueprints under 64 KB.
+
+    Args:
+        bp (Blueprint | str): The blueprint, or its json-formatted string.
+
+    Returns:
+        int: The size of the packet in bytes.
+    """
+    from numpy import frombuffer, uint8, uint64
+    data = (bp if isinstance(bp, str) else dump_string_from_blueprint(bp)).encode()
+    end, last_start = len(data) - 5, len(data) - 12  # of the matches
+    # It remembers the last place where it was with each hash of 5 bytes, out of 4096
+    wide = frombuffer(data + bytes(5), uint8).astype(uint64)
+    keys = sum(wide[k:k + len(data)] << uint64(8 * k + 24) for k in range(5))
+    keys = (keys * uint64(889523592379) >> uint64(52)).tolist()
+    places = {keys[0]: 0} if data else {}
+
+    def extra(length):
+        """The bytes that a length takes besides its 4 bits."""
+        return 0 if length < 15 else 1 + (length - 15) // 255
+
+    def earlier(at):
+        """The last place with the hash of this one, if it is a match."""
+        match, places[keys[at]] = places.get(keys[at], 0), at
+        return match if at - match <= 65535 and data[match:match + 4] == data[at:at + 4] else None
+
+    size, done, at = 13, 0, 1
+    while at <= last_start:
+        # Forward to the next match, faster and faster while there is none
+        step, tries, match = 1, 64, None
+        while at + step <= last_start + 1 and (match := earlier(at)) is None:
+            at, step, tries = at + step, tries >> 6, tries + 1
+        if match is None:
+            break
+        while at > done and match > 0 and data[at - 1] == data[match - 1]:
+            at, match = at - 1, match - 1
+        size += 1 + at - done + extra(at - done)
+        while match is not None:
+            start, at, match = at, at + 4, match + 4
+            while at + 32 <= end and data[at:at + 32] == data[match:match + 32]:
+                at, match = at + 32, match + 32
+            while at < end and data[at] == data[match]:
+                at, match = at + 1, match + 1
+            size, done, match = size + 2 + extra(at - start - 4), at, None
+            if at <= last_start:
+                places[keys[at - 2]] = at - 2
+                match = earlier(at)  # another one right after it takes no literals, just its lengths
+                size += match is not None
+        at += 1
+    return size + 1 + len(data) - done + extra(len(data) - done)
 
 
 

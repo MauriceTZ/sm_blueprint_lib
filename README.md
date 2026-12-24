@@ -170,11 +170,22 @@ The text shows right on the surface of a black screen, with the signs and the lo
 |---|---|---|
 | `None` (default) | 12 | grays, with white text and a dark gray for the shadows (`sm.GRAYS`) |
 | `["FFFFFF"]` | 6 | grays with white text only: worse shadows, but 60% of the text |
-| a number or a list | 6 each | color: as many as that picked from the video, or the given ones |
+| a number or a list | up to 6 each | color: as many as that picked from the video, or the given ones |
 
 The darkest gray looks 17% as bright as white, so darker tones are a pattern of that one and blank pixels, and so are the ones between two grays (`dither=False` takes the nearest one instead, better for flat drawings). A lower `gamma` than 2.2 makes a dark video lighter.
 
-How large a video can be depends on its text. The game sends a whole blueprint in one packet to place it, and drops it if it takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large`). So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that stays the same for 2, 4, 8... frames in a row is written once, in signs that are on for all of them, and a part that changes less than `steady` (0-1, 0.05 by default) is left still. With that, 4 s of video with 100x60 pixels take from 200 to 600 KB: the more things move, the more. If yours doesn't fit, use fewer `cols`, more `frame_ticks`, a shorter `duration`, only white text or a higher `steady`: `demo_sign_video.py` prints about how much a blueprint takes, and which of those values would do.
+How large a video can be depends on its text. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
+
+So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint, but what barely moves stays still and the colors get rougher. `demo_sign_video.py` looks for the least `steady` with which yours fits. For a video of 5 s, 70 frames in which nearly everything moves, it was:
+
+| pixels | colors | `steady` |
+|---|---|---|
+| 140x151 | 64 | 0.048 |
+| 200x216 | 2 grays | 0.049 |
+| 200x216 | 64 | 0.109 |
+| 300x324 | 64 | 0.25, the most that it tries: blocks are visible |
+
+The number of colors matters little (16 of them take 12% less than 64), so if a video looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`.
 
 `animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 

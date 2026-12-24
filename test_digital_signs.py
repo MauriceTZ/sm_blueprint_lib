@@ -166,8 +166,30 @@ def test_lz4():
         check(_lz4_decompress(block) == data and expected < len(block) < expected + gap // 255 + 30, f"{gap} bytes apart: {len(block)}")
 
 
+def test_packet_size():
+    """The same sizes as the LZ4 library (lz4.org) gives, and 13 bytes more, as in the console of the game."""
+    rng = random.Random(4)
+    some = lambda letters, count: "".join(rng.choice(letters) for _ in range(count))
+    words, piece = [some("abcdefgh", rng.randrange(2, 14)) for _ in range(300)], some("0123456789", 900)
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    for name, expected, text in (
+            ("words", 61971, "".join(rng.choice(words) for _ in range(20000))),
+            ("digits", 85623, some("0123456789", 90000)),
+            ("runs", 27417, "".join(some("ab", 1) * rng.randrange(1, 3000) + some("abcd", rng.randrange(400)) for _ in range(200))),
+            ("a piece that repeats within reach", 67938, piece + some(letters, 64000) + piece + some("xyz", 5000)),
+            ("a piece that repeats out of it", 70237, piece + some(letters, 65000) + piece + some("xyz", 5000)),
+            ("a single run", 1200, "a" * 300000)):
+        check(packet_size(text) == expected, f"{name}: {packet_size(text)} bytes, not {expected}")
+    for text in ("", "a", "abcabcabcabc", "a" * 13):
+        check(packet_size(text) in range(14, 15 + len(text)), f"{text!r}: {packet_size(text)} bytes")
+    bp = Blueprint()
+    bp.add([LogicGate((x, 0, 0), "000000") for x in range(2000)])
+    text = dump_string_from_blueprint(bp)
+    check(packet_size(bp) == packet_size(text) < len(text) / 5, f"a blueprint: {packet_size(bp)} bytes of {len(text)}")
+
+
 if __name__ == "__main__":
-    for test in (test_game_blueprint, test_new_signs, test_line_breaks, test_lua_values, test_lz4):
+    for test in (test_game_blueprint, test_new_signs, test_line_breaks, test_lua_values, test_lz4, test_packet_size):
         test()
         print(f"{test.__name__}: OK")
     print("ALL OK")
