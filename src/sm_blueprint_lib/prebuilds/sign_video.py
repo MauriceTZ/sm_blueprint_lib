@@ -14,7 +14,7 @@ from ..blueprint import Blueprint
 from ..parts import Switch
 from ..pos import *
 from ..sign_grid import _BLACK
-from ..sign_pixels import PixelPicture, animation_to_pixels
+from ..sign_pixels import _EYE, PixelPicture, animation_to_pixels
 from ..utils import _mounted, _old_connect
 from .sign_animation import SignAnimation, sign_animation
 
@@ -25,7 +25,7 @@ _MARGIN = 0.15  # blocks of black around the picture, at least
 
 def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None, pos: Pos | Sequence = (0, 0, 0), *,
                frame_ticks: int | None = None, start: float = 0.0, duration: float | None = None,
-               max_frames: int | None = None, colors=None, gamma: float | None = None, black: float = _BLACK,
+               max_frames: int | None = None, colors=None, gamma: float = _EYE, black: float = _BLACK,
                dither: bool = True, invert: bool = False, backdrop: str = "000000", bezel: str = "1B262D",
                loop: bool = True, switch: bool = True, doglitchweld: bool = True) -> SignAnimation:
     """A TV that plays a GIF or a video. With 64 cols it is 12 blocks wide.

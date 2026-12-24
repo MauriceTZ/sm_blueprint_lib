@@ -172,7 +172,7 @@ The text shows right on the surface of a black screen, with the signs and the lo
 | `["FFFFFF", "606060"]` | 12 | grays, with a second color of text for the shadows |
 | a number or a list | 6 each | color: as many as that picked from the video, or the given ones |
 
-What does grow with the size is the text, up to 5 characters per pixel: 64x36 pixels are some 5500 per frame. The lightest fill already looks 43% as bright as the fullest one, so darker tones are a pattern of that fill and blank pixels, and so are the ones between two fills (`dither=False` takes the nearest one instead, better for flat drawings). With white text alone, pictures are also a bit lighter than they are, to show their dark grays: `gamma=2.2` is their real brightness.
+What does grow with the size is the text, up to 5 characters per pixel: 64x36 pixels are some 5500 per frame. The lightest fill already looks 35% as bright as the fullest one, so darker tones are a pattern of that fill and blank pixels, and so are the ones between two fills (`dither=False` takes the nearest one instead, better for flat drawings). A lower `gamma` than 2.2 makes a dark video lighter.
 
 `animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 

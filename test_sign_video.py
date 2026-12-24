@@ -79,8 +79,8 @@ def random_picture(rows, cols, colors, blank, rng):
 
 
 def test_fills():
-    covers = [cover for cover, _ in PIXEL_FILLS]
-    check(covers == sorted(set(covers)) and covers[0] == 0 and covers[-1] < 1, f"fills from blank to the fullest: {covers}")
+    looks = [bright for bright, _ in PIXEL_FILLS]
+    check(looks == sorted(set(looks)) and looks[0] == 0 and looks[-1] == 1, f"fills from blank to the fullest: {looks}")
     check(PIXEL_FILLS[0][1] == "" and all(1 <= len(marks) <= 4 for _, marks in PIXEL_FILLS[1:]), "from 1 to 4 marks")
     import unicodedata
     marks = set("".join(marks for _, marks in PIXEL_FILLS))
@@ -119,16 +119,16 @@ def test_place():
 
 def light(picture):
     """How much light each pixel gives, as a part of the brightest one."""
-    covers = array([cover for cover, _ in PIXEL_FILLS]) / PIXEL_FILLS[-1][0]
+    given = array([bright for bright, _ in PIXEL_FILLS]) ** _EYE
     shown = array([_shown(color) ** _EYE for color in picture.colors])
-    return covers[picture.fills] * (shown[0] if picture.owner is None else shown[picture.owner])
+    return given[picture.fills] * (shown[0] if picture.owner is None else shown[picture.owner])
 
 
 def test_light():
     """A flat gray gives, on average, the light it should; without dither, each pixel takes the nearest fill."""
-    for colors, gamma in ((None, 1.52), (["FFFFFF", "606060"], 2.2), (["606060", "FFFFFF"], 2.2)):
+    for colors in (None, ["FFFFFF", "606060"], ["606060", "FFFFFF"]):
         for value in range(0, 256, 5):
-            wanted = (value / 255) ** gamma
+            wanted = (value / 255) ** _EYE
             picture = image_to_pixels(image(full((16, 16), value)), 16, 16, colors=colors, black=0)
             got = light(picture).mean()
             check(abs(got - wanted) < 0.02, f"{colors}: {value} gives {got:.3f}, not {wanted:.3f}")
@@ -140,7 +140,7 @@ def test_light():
             check(abs(got ** (1 / _EYE) - best) < 1e-6, f"{colors}: {value} looks {got ** (1 / _EYE):.3f}, and {best:.3f} is nearer")
     # gamma, black and invert
     ramp = image([range(256)] * 8)
-    for gamma in (1.0, 2.2):
+    for gamma in (1.0, 1.6):
         got = light(image_to_pixels(ramp, 32, 8, gamma=gamma, black=0)).mean(0)
         check(max(abs(got - (array(range(32)) * 8 + 3.5) ** gamma / 255 ** gamma)) < 0.06, f"gamma {gamma}: {got}")
     picture = image_to_pixels(ramp, 256, 8, black=0.5, dither=False)

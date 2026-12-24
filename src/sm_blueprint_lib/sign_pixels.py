@@ -8,6 +8,7 @@ game with the small letters of sign_character_screen:
   pixel. PIXEL_FILLS has the marks of 13 fills, up to 4 each, which grow from a thin line to a nearly solid square.
   The game cuts every character at about half of its alpha instead of blending its soft edges, so a fill gives the
   light of the area that its marks cover together, however much they overlap.
+  How bright each one looks was measured on a screenshot of the test card of demo_sign_video.py.
 - Columns. The blanks of 12, 24 and 48 px are 1, 2 and 4 pixels wide. A text with only blanks and marks has no width
   for the game when it centers it, so every line starts right at the center of its sign, whatever it draws.
 - Rows. A sign draws one of every 6 rows, a line of text each. 6 signs, moved by sixths of a line with empty lines and
@@ -15,12 +16,12 @@ game with the small letters of sign_character_screen:
 
 So a picture takes 6 signs for each color of its text, whatever its size, and each frame of a video as many.
 
-Grays. The eye isn't linear: the lightest fill gives 16% of the light of the fullest one, but looks 43% as bright, and
-between it and black there is nothing. Two ways around it, which can go together:
-- Another text color, darker, for the shadows: with ["FFFFFF", "606060"] there are 25 grays, down to 21% as bright.
+Grays. The lightest fill looks 35% as bright as the fullest one, and between it and black there is nothing. Two ways
+around it, which can go together:
+- Another text color, darker, for the shadows: with ["FFFFFF", "606060"] there are 24 grays, down to 17% as bright.
 - `dither`: tones in between two fills mix pixels of both (a 4x4 ordered pattern), and the darkest ones, pixels of the
   lightest fill with blank ones.
-With white text alone, pictures are also drawn a bit lighter than they are, so that dark grays show (`gamma`).
+Both ways, a picture looks as bright as it is on a screen (`gamma` makes it lighter or darker).
 """
 import math
 from dataclasses import dataclass
@@ -35,19 +36,24 @@ __all__ = ["PIXEL_PX", "PIXEL_BLOCKS", "PIXEL_FILLS", "PixelPicture", "image_to_
 PIXEL_PX = 12, LINE_PX / 6  # width and height of a pixel in px of the font
 PIXEL_BLOCKS = tuple(px * PX_BLOCKS["small"] for px in PIXEL_PX)  # 0.108 x 0.100 blocks, always in the small font
 _ASPECT = PIXEL_PX[1] / PIXEL_PX[0]
-# (part of the pixel it covers, its marks), from blank to the fullest. Found by a search over the font for fills that
-# are as round and as symmetric as they can be, so a gradient doesn't change its texture
-PIXEL_FILLS = ((0.0, ""), (0.145, "\u1dc2"), (0.235, "\u0329"), (0.290, "\u0329\u034e"), (0.354, "\u0353"),
-               (0.438, "\u031e\u0353"), (0.486, "\u0353\u0359"), (0.533, "\u031f\u0353\u0359"),
-               (0.572, "\u0318\u0319\u031f"), (0.632, "\u0325\u0353"), (0.694, "\u0316\u0325\u0327"),
-               (0.779, "\u031d\u0325\u0348"), (0.829, "\u0325\u0327\u0345\u0348"), (0.909, "\u0319\u0327\u0328\u1ab8"))
+# (how bright it looks next to the fullest one, 0-1; its marks), from blank to the fullest, which covers 91% of the
+# pixel. Found by a search over the font for fills that are as round and as symmetric as they can be, so a gradient
+# doesn't change its texture. The brightness is the one of a TV that takes most of the screen, 1.06 px of it for a px of
+# the font (measured, but the 9th, which is from the font). The game smooths edges in the values of the screen, not in
+# light, so the thinner fills look a bit darker from further away (29% the first one at half that size), and lighter
+# from closer (40% at 2.5 times as big)
+PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u034e"), (0.575, "\u0353"),
+               (0.64, "\u031e\u0353"), (0.67, "\u0353\u0359"), (0.705, "\u031f\u0353\u0359"),
+               (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
+               (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
 _MARKS_MIDDLE = -5.9  # px from the baseline up to the middle of the pixel that the marks fill
 _SMALL_FONT = 240     # a text at least this wide, in px, blanks included, is always in the small font of a Small sign
 _EYE = 2.2            # light is what the eye sees to this power, more or less
 _BAYER = (array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16
-# How bright the game shows a paint color on a text, 0-255 per channel: measured on a screenshot with 6 colors
-_PAINT, _SHOWN = (0, 10, 16, 32, 37, 45, 62, 96, 143, 208, 226, 240, 255), \
-                 (0, 2, 16, 45, 53, 65, 87, 124, 174, 232, 246, 249, 255)
+# How bright the game shows a paint color on a text, 0-255 per channel: measured on screenshots with 14 grays, from 84
+# up, and 6 colors
+_PAINT, _SHOWN = (0, 10, 16, 32, 45, 62, 84, 96, 109, 122, 135, 153, 172, 190, 216, 255), \
+                 (0, 2, 16, 45, 63, 87, 111, 124, 138, 150, 162, 178, 195, 210, 231, 255)
 
 
 @dataclass(eq=False)
@@ -121,7 +127,7 @@ def _hues(colors):
         ramp = next(same, None)
         if ramp is None:
             hues.append((full, ramp := [(0.0, 0, 0)]))
-        tones = [_shown(colors[k]) * (cover / PIXEL_FILLS[-1][0]) ** (1 / _EYE) for cover, _ in PIXEL_FILLS]
+        tones = [_shown(colors[k]) * bright for bright, _ in PIXEL_FILLS]
         ramp += [(tone, k, fill) for fill, tone in enumerate(tones) if tone > ramp[-1][0]]
     return [(hue, *map(array, zip(*ramp))) for hue, ramp in hues]
 
@@ -145,10 +151,6 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert):
     colors = [color.lstrip("#").upper() for color in colors or ()]
     colors = [color for color in dict.fromkeys(colors) if max(_rgb(color))] or ["FFFFFF"]  # black is left blank
     hues = _hues(colors)
-    if gamma is None:
-        # So that the darkest tone is for what is 30% as bright as white, at most as they are
-        darkest = max(tones[1] / tones[-1] for _, tones, _, _ in hues)
-        gamma = min(_EYE, _EYE * math.log(darkest) / math.log(0.3))
     gray = len(hues) == 1
     made = []
     for image in images:
@@ -167,7 +169,7 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert):
     return made
 
 
-def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, gamma: float | None = None,
+def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, gamma: float = _EYE,
                     black: float = _BLACK, dither: bool = True, invert: bool = False) -> PixelPicture:
     """A picture (a path or a PIL image; needs Pillow) as pixels, `cols` of them wide. `rows` keeps its proportions when
     left out (pixels are nearly square: 0.108 x 0.100 blocks).
@@ -176,7 +178,7 @@ def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, g
         better shadows. A number picks that many from the picture. A pixel takes the color with the nearest hue, and its
         brightness picks the fill, and also the color if the same hue is there lighter and darker.
     gamma: how a value from 0 to 1 of the picture becomes light: value ** gamma. 2.2 is the light it has on a screen,
-        and a lower one makes it lighter. None: 1.5, or 2.2 if every hue has a dark color too.
+        and a lower one makes it lighter, to see better what is dark.
     black: values under it (0-1) are left blank.
     dither: mix two fills for the tones in between. Without it, pixels take the nearest one: flat areas are even, but
         gradients have steps, and what is too dark for the lightest fill is black.
@@ -186,7 +188,7 @@ def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, g
 
 def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
                         start: float = 0.0, duration: float | None = None, max_frames: int | None = None, colors=None,
-                        gamma: float | None = None, black: float = _BLACK, dither: bool = True,
+                        gamma: float = _EYE, black: float = _BLACK, dither: bool = True,
                         invert: bool = False) -> tuple[list[PixelPicture], int]:
     """Frames for sign_animation or sign_video from a GIF or a video, or from a list of pictures, one per frame:
     (frames, frame_ticks). source, frame_ticks and the part to use are as in sign_grid.animation_to_grid (a list plays a

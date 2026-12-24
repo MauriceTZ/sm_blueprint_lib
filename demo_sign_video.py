@@ -14,11 +14,9 @@ before turning it on again). The first time the game loads a blueprint, its gate
 wait a few seconds before turning it on.
 
 "Sign video test card", one picture. From the top:
-    1. The 13 fills, from the lightest to the fullest one, 8 pixels wide each. Most of their marks had never been
-       tried in game: if it didn't have one of them, a box would show in its place, and if one took width, what is on
-       its right would be out of place.
-    2. Under each one, solid pixels painted with the gray that should look the same. From far away, where the shape of
-       the fills can't be seen, both rows should look alike.
+    1. The 13 fills, from the lightest to the fullest one, 8 pixels wide each.
+    2. Under each one, solid pixels painted with the gray that should look the same. With the TV as large as most of
+       the screen, both rows should look alike; from further away, the lighter fills look a bit darker.
     3. A gradient with white text only (6 signs). Its dark part is made of loose dots.
     4. The same one with a second color of text, dark gray (6 signs more).
     5. A ball drawn like 3, thin lines, and the ball drawn like 4. The lines should be whole: a row or a column of
@@ -30,6 +28,13 @@ only, 6 signs per frame, and on the right with white and gray, 12 per frame.
 What to look at in both: the picture should be in the middle of the black screen, right on its surface, and the bodies
 of the signs, which are inside the left side of the bezel, shouldn't show. In videos, also if the game slows down: each
 frame has thousands of characters, up to 5 per pixel, so --cols is what matters most.
+
+Seen in game, in the test card:
+- The game has all the marks of the fills, and none of them takes width: every pixel is in its place, within a tenth of
+  a px of the font (a pixel is 12x11.2 px).
+- The fills cover what they should, within 5% of the pixel. They look a bit darker than that, as the game smooths edges
+  in the values of the screen and not in light: PIXEL_FILLS has the brightness measured there.
+- No body of a sign shows, and the picture is right on the surface of the screen.
 """
 import argparse
 import math
@@ -81,9 +86,9 @@ def command_line():
     parser.add_argument("--seconds", type=float, metavar="SECONDS", help="how much of it to use (default: all)")
     parser.add_argument("--ticks", type=int, metavar="N",
                         help="ticks per frame, 40 per second (default: the ones of the video, at least 1)")
-    parser.add_argument("--gamma", type=float, metavar="G",
-                        help="2.2 shows the brightness of the picture as it is; less makes it lighter (default: 1.5, "
-                             "or 2.2 with --gray 2)")
+    parser.add_argument("--gamma", type=float, default=2.2, metavar="G",
+                        help="less makes the picture lighter, to see better what is dark, and more makes it darker "
+                             "(default: %(default)s, as bright as it is)")
     parser.add_argument("--black", type=float, default=0.1, metavar="V",
                         help="how dark counts as black, which is left blank, from 0 to 1 (default: %(default)s)")
     parser.add_argument("--no-dither", action="store_false", dest="dither",
@@ -130,9 +135,7 @@ def ball(size, angle):
 def test_card():
     """The picture of "Sign video test card" (see above)."""
     count = len(PIXEL_FILLS) - 1
-    fullest = PIXEL_FILLS[-1][0]
-    looks = [round(255 * (cover / fullest) ** (1 / _EYE)) for cover, _ in PIXEL_FILLS[1:]]  # what the eye should see
-    colors = TONES + [_paint(f"{look:02X}" * 3) for look in looks]
+    colors = TONES + [_paint(f"{round(255 * bright):02X}" * 3) for bright, _ in PIXEL_FILLS[1:]]
     fills, owner = zeros((84, 8 * count), dtype=int), zeros((84, 8 * count), dtype=int)
     for k in range(count):
         fills[:12, 8 * k:8 * k + 8] = k + 1
