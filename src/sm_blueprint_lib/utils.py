@@ -195,6 +195,12 @@ connect = _old_connect
 #                 from_part.connect(to_part)
 
 
+def _mounted(part, gate, color):
+    """A Switch or a Button (`part`, its class) that stands on the front of a gate, instead of on top of something.
+    It isn't wired."""
+    return part(gate.pos + (0, -2, 0), color).rotate("south", "up")
+
+
 def get_bits_required(number: int | float):
     """Calculates how many bits are required to store this number.
 

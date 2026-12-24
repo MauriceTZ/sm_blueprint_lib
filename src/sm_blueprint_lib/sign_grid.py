@@ -80,9 +80,39 @@ PX_BLOCKS = {"small": 0.43 / EM_PX, "normal": 0.69 / EM_PX}
 CELL_BLOCKS = {font: CELL_PX * px for font, px in PX_BLOCKS.items()}  # 0.242 and 0.388: width of a grid cell
 LINE_BLOCKS = {font: LINE_PX * px for font, px in PX_BLOCKS.items()}  # 0.600 and 0.963: height of a line
 
+_LINE_MIDDLE = 6  # px from the baseline of a line up to its middle
+# Widths of the blanks, in px of the font, measured in game
+_BLANK_PX = {FIGURE_SPACE: CELL_PX, PUNCTUATION_SPACE: 13, "\u2003": 48, "\u2002": 24, "\u2004": 16,
+             "\u2005": 12, " ": 12, "\u2009": 10, "\u2006": 8, "\u200a": 5}
 _CELL_WIDTH = {PUNCTUATION_SPACE: 13 / CELL_PX}  # every other grid character is 1 cell
 _BLACK = 0.1  # default brightness under which a picture's cell counts as black: left blank
 _SAME_COLOR = 64  # colors closer than this (at full brightness, 0-255 RGB) look the same on a sign
+
+
+@lru_cache(maxsize=None)
+def _short_blanks():
+    """The shortest blank text of each width under 68 px that blanks can make: every one from 20 px on."""
+    texts = {0: ""}
+    for width in range(1, 68):
+        options = [texts[width - w] + blank for blank, w in _BLANK_PX.items() if width - w in texts]
+        if options:
+            texts[width] = min(options, key=len)
+    return texts
+
+
+def _blanks(px):
+    """Blank text `px` wide: exactly that from 20 px on, else the nearest it can be."""
+    px, texts = round(px), _short_blanks()
+    ems = max(0, (px - 20) // 48)
+    return "\u2003" * ems + texts[min(texts, key=lambda width: abs(width - (px - 48 * ems)))]
+
+
+def _raised(sixths, text):
+    """(blocks to raise a sign, its text) to draw `text` that many sixths of a line higher than the sign would. An
+    empty line after it raises it half a line and one before it lowers it, and a block is 10 sixths."""
+    blocks = (sixths + 1) % 3 - 1  # 0, 1 or -1: what is left is a whole number of half lines
+    halves = (sixths - 10 * blocks) // 3
+    return blocks, "\n" * max(0, -halves) + text + "\n" * max(0, halves)
 
 
 def _plain(text):
@@ -208,9 +238,10 @@ def _open(image):
     return image if isinstance(image, Image.Image) else Image.open(image)
 
 
-def _size(img, cols, rows):
+def _size(img, cols, rows, aspect=CELL_ASPECT):
+    """(cols, rows) of a picture; None keeps its proportions, with cells `aspect` times as tall as they are wide."""
     if rows is None:
-        rows = max(1, round(cols * img.height / img.width / CELL_ASPECT))
+        rows = max(1, round(cols * img.height / img.width / aspect))
     return cols, rows
 
 
@@ -314,20 +345,26 @@ def image_to_color_layers(image, cols: int, rows: int | None = None, *, colors=6
     return _layers(small, _palette([small], colors, ramp, black), ramp, black)
 
 
-def _picture_frames(img, cols, rows):
+def _small(img, cols, rows, aspect):
+    """A picture at grid size, in color."""
+    rgb = _open(img).convert("RGB")
+    return rgb.resize(_size(rgb, cols, rows, aspect), _pil().Resampling.BOX)
+
+
+def _picture_frames(img, cols, rows, aspect):
     """Frames of an animated picture at grid size: ([(start seconds, image)], length seconds)."""
     Image = _pil()
     from PIL import ImageSequence
     frames, t, size = [], 0.0, None
     for frame in ImageSequence.Iterator(img):
         rgb = frame.convert("RGB")
-        size = size or _size(rgb, cols, rows)
+        size = size or _size(rgb, cols, rows, aspect)
         frames.append((t, rgb.resize(size, Image.Resampling.BOX)))
         t += (frame.info.get("duration") or 100) / 1000
     return frames, t
 
 
-def _video_frames(path, cols, rows):
+def _video_frames(path, cols, rows, aspect):
     """Frames of a video at grid size: ([(start seconds, image)], length seconds)."""
     try:
         import av
@@ -341,7 +378,7 @@ def _video_frames(path, cols, rows):
         for frame in container.decode(stream):
             t = frame.time if frame.time is not None else len(frames) / rate
             img = frame.to_image()
-            size = size or _size(img, cols, rows)
+            size = size or _size(img, cols, rows, aspect)
             frames.append((t, img.resize(size, Image.Resampling.BOX)))
     if not frames:
         raise ValueError(f"no video frames in {path}")
@@ -349,28 +386,20 @@ def _video_frames(path, cols, rows):
     return [(t - first, img) for t, img in frames], frames[-1][0] - first + 1 / rate
 
 
-def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
-                      ramp: str = GRID_RAMP, invert: bool = False, colors=None, black: float = _BLACK,
-                      start: float = 0.0, duration: float | None = None,
-                      max_frames: int | None = None) -> tuple[list, int]:
-    """Frames for sign_animation from an animated picture (GIF, WebP, APNG; a path or a PIL
-    image, needs Pillow) or a video (MP4, WebM, MOV...; a path, needs PyAV: pip install av).
-    Many "GIFs" online are really short videos in a loop; both work the same.
-
-    Returns (frames, frame_ticks): the animation sampled every `frame_ticks` ticks (40 per
-    second), so it plays at its real speed whatever its own frame rate or frame times. Left
-    out, frame_ticks is the source's usual frame time rounded up to whole ticks (a 30 fps video
-    gives 2 ticks, 20 frames per second; 1 tick is the fastest a sign can change). Frames held
-    longer than that repeat; sign_animation makes repeated frames share their signs.
-    Frames are grid texts, or lists of color layers if `colors` is given (one palette for all).
-    Cells darker than `black` (0-1) are left blank, as in image_to_grid and image_to_color_layers.
-    start, duration: the part to use, in seconds. max_frames: stop after that many frames."""
+def _sampled(source, cols, rows, aspect, frame_ticks, start, duration, max_frames):
+    """What an animation shows every `frame_ticks` ticks: (its pictures at grid size, by number; the number of the one
+    that each frame shows; frame_ticks). source: as in animation_to_grid, or a list of pictures, one per frame."""
     _pil()
     from PIL import UnidentifiedImageError
-    try:
-        timeline, length = _picture_frames(_open(source), cols, rows)
-    except UnidentifiedImageError:
-        timeline, length = _video_frames(source, cols, rows)
+    if isinstance(source, (list, tuple)):
+        frame_ticks = frame_ticks or 4
+        timeline = [(k * frame_ticks / 40, _small(img, cols, rows, aspect)) for k, img in enumerate(source)]
+        length = len(timeline) * frame_ticks / 40
+    else:
+        try:
+            timeline, length = _picture_frames(_open(source), cols, rows, aspect)
+        except UnidentifiedImageError:
+            timeline, length = _video_frames(source, cols, rows, aspect)
     starts = [t for t, _ in timeline]
     if frame_ticks is None:
         steps = sorted(b - a for a, b in zip(starts, starts[1:] + [length]) if b > a)
@@ -385,12 +414,32 @@ def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks
         picks.append(max(0, bisect_right(starts, t + 1e-9) - 1))  # the frame showing at time t
     if not picks:
         raise ValueError(f"nothing to show between {start} s and {end} s")
-    used = sorted(set(picks))
+    return {i: timeline[i][1] for i in sorted(set(picks))}, picks, frame_ticks
+
+
+def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
+                      ramp: str = GRID_RAMP, invert: bool = False, colors=None, black: float = _BLACK,
+                      start: float = 0.0, duration: float | None = None,
+                      max_frames: int | None = None) -> tuple[list, int]:
+    """Frames for sign_animation from an animated picture (GIF, WebP, APNG; a path or a PIL
+    image, needs Pillow) or a video (MP4, WebM, MOV...; a path, needs PyAV: pip install av).
+    Many "GIFs" online are really short videos in a loop; both work the same. It can also be a
+    list of pictures, one per frame (every 4 ticks if frame_ticks is left out).
+
+    Returns (frames, frame_ticks): the animation sampled every `frame_ticks` ticks (40 per
+    second), so it plays at its real speed whatever its own frame rate or frame times. Left
+    out, frame_ticks is the source's usual frame time rounded up to whole ticks (a 30 fps video
+    gives 2 ticks, 20 frames per second; 1 tick is the fastest a sign can change). Frames held
+    longer than that repeat; sign_animation makes repeated frames share their signs.
+    Frames are grid texts, or lists of color layers if `colors` is given (one palette for all).
+    Cells darker than `black` (0-1) are left blank, as in image_to_grid and image_to_color_layers.
+    start, duration: the part to use, in seconds. max_frames: stop after that many frames."""
+    pictures, picks, frame_ticks = _sampled(source, cols, rows, CELL_ASPECT, frame_ticks, start, duration, max_frames)
     if colors is None:
-        texts = {i: _gray_grid(timeline[i][1], ramp, invert, black=black) for i in used}
+        texts = {i: _gray_grid(img, ramp, invert, black=black) for i, img in pictures.items()}
     else:
-        palette = _palette([timeline[i][1] for i in used], colors, ramp, black)
-        texts = {i: _layers(timeline[i][1], palette, ramp, black) for i in used}
+        palette = _palette(list(pictures.values()), colors, ramp, black)
+        texts = {i: _layers(img, palette, ramp, black) for i, img in pictures.items()}
     return [texts[i] for i in picks], frame_ticks
 
 

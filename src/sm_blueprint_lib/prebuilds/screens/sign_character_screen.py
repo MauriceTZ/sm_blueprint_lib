@@ -73,7 +73,6 @@ bit with nothing connected is a 0.
 """
 import math
 from dataclasses import dataclass
-from functools import lru_cache
 
 from numpy import ndarray
 
@@ -82,16 +81,13 @@ from ...bases.parts.baseboundablepart import BaseBoundablePart
 from ...blueprint import Blueprint
 from ...parts import Button, LogicGate, SmallDigitalSign, Switch
 from ...pos import *
-from ...sign_grid import (CELL_PX, FIGURE_SPACE, GRID_DOT, LINE_BLOCKS, LINE_PX, PUNCTUATION_SPACE, PX_BLOCKS,
-                          SOLID_DOT, align_grid, full_cells, grid_cells, is_grid_text, measured_cells)
-from ...utils import _old_connect, get_bits_required, num_to_bit_list
+from ...sign_grid import (_BLANK_PX, _LINE_MIDDLE, CELL_PX, FIGURE_SPACE, GRID_DOT, LINE_BLOCKS, LINE_PX, PX_BLOCKS,
+                          SOLID_DOT, _blanks, _raised, align_grid, full_cells, grid_cells, is_grid_text,
+                          measured_cells)
+from ...utils import _mounted, _old_connect, get_bits_required, num_to_bit_list
 from .lcd_font import LCD_GLYPHS, lcd_glyph
 
 __all__ = ["MODULE_COLORS", "SignCharacterScreen", "character_strokes", "dot_matrix_text", "sign_character_screen"]
-
-# Widths of the blanks, in px of the font (48 per em), measured in game
-_BLANK_PX = {FIGURE_SPACE: CELL_PX, PUNCTUATION_SPACE: 13, "\u2003": 48, "\u2002": 24, "\u2004": 16,
-             "\u2005": 12, " ": 12, "\u2009": 10, "\u2006": 8, "\u200a": 5}
 
 # Looks of an LCD 1602A module: the colors of its backlight and its letters
 MODULE_COLORS = {"blue": ("4142F9", "FFFFFF"), "green": ("C0E747", "000000")}
@@ -118,7 +114,6 @@ _TINY_DOTS = ((".", 3.5), ("\u2e33", 10.5), ("\u00b7", 17.5))
 # one. It is made of combining marks, which take no width and can be drawn over a blank: a double vertical line and
 # the one that fits in it, 12x8 px, 4 times 8 px apart. Each mark goes twice, so their soft edges don't show
 _TINY_CURSOR = ("\u2006".join(["\u0348\u0348\u0329\u0329"] * 4), -7)
-_LINE_MIDDLE = 6  # px from the baseline of a line up to its middle
 
 
 @dataclass
@@ -223,10 +218,6 @@ def _inputs(code_spots, index_spots, write_spot, cursor_spot, switches, paint=No
     each bit and for the cursor and a Button for write, mounted on the front of their gates, on the OR one
     of a bit. paint: color of the gates (None: that of their switches). Returns (char_input, index_input,
     write, cursor, char_switches, index_switches, write_button, cursor_switch)."""
-    def mounted(part, gate, color):
-        """A Switch or a Button that stands on the front of a gate, instead of on top of something."""
-        return part(gate.pos + (0, -2, 0), color).rotate("south", "up")
-
     def bits_of(spots, color):
         gates, made = ndarray((len(spots), 2), dtype=object), []
         for b, (nor_spot, or_spot) in enumerate(spots):
@@ -234,14 +225,14 @@ def _inputs(code_spots, index_spots, write_spot, cursor_spot, switches, paint=No
             gates[b, 0].controller.active = True  # on while the bit is off
             _old_connect(gates[b, 1], gates[b, 0])  # a gate with no inputs is off: a pin left alone is a 0
             if switches:
-                made.append(mounted(Switch, gates[b, 1], color))
+                made.append(_mounted(Switch, gates[b, 1], color))
                 _old_connect(made[b], list(gates[b]))
         return gates, made
 
     def single(spot, driver, color):
         gate, made = LogicGate(spot, paint or color, "or"), None
         if switches:
-            made = mounted(driver, gate, color)
+            made = _mounted(driver, gate, color)
             _old_connect(made, gate)
         return gate, made
 
@@ -260,32 +251,6 @@ def _panel_spots(corner, bits, cursor):
         return [corner + (x, 0, row) for row in (1, 0)]
     return ([column(7 - b) for b in range(8)], [column(8 + bits - b) for b in range(bits)],
             column(10 + bits)[0], column(13 + bits)[0] if cursor else None)
-
-
-@lru_cache(maxsize=None)
-def _short_blanks():
-    """The shortest blank text of each width under 68 px that blanks can make: every one from 20 px on."""
-    texts = {0: ""}
-    for width in range(1, 68):
-        options = [texts[width - w] + blank for blank, w in _BLANK_PX.items() if width - w in texts]
-        if options:
-            texts[width] = min(options, key=len)
-    return texts
-
-
-def _blanks(px):
-    """Blank text `px` wide: exactly that from 20 px on, else the nearest it can be."""
-    px, texts = round(px), _short_blanks()
-    ems = max(0, (px - 20) // 48)
-    return "\u2003" * ems + texts[min(texts, key=lambda width: abs(width - (px - 48 * ems)))]
-
-
-def _raised(sixths, text):
-    """(blocks to raise a sign, its text) to draw `text` that many sixths of a line over the middle of the sign.
-    An empty line after it raises it half a line and one before it lowers it, and a block is 10 sixths."""
-    blocks = (sixths + 1) % 3 - 1  # 0, 1 or -1: what is left is a whole number of half lines
-    halves = (sixths - 10 * blocks) // 3
-    return blocks, "\n" * max(0, -halves) + text + "\n" * max(0, halves)
 
 
 def _lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight_color):

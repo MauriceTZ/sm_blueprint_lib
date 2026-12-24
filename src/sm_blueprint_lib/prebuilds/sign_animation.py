@@ -22,6 +22,7 @@ from ..blueprint import Blueprint
 from ..parts import LogicGate, Timer, Switch, SmallDigitalSign
 from ..pos import *
 from ..sign_grid import (FIGURE_SPACE, CELL_BLOCKS, is_grid_text, align_grid, grid_font)
+from ..sign_pixels import PixelPicture
 from ..utils import _old_connect
 
 __all__ = ["SignAnimation", "sign_animation", "delay_timers"]
@@ -43,6 +44,7 @@ class SignAnimation:
     loop_ticks: int = 0          # ticks per loop (0 if it doesn't loop)
     offset_blocks: float = 0.0   # where the pictures' center lands, right of the center of a sign at pos
     drivers: list = field(default_factory=list)  # the part whose output shows each frame
+    screen: list = field(default_factory=list)   # the blocks around the picture (sign_video)
 
 
 def delay_timers(src, ticks: int, place) -> list:
@@ -60,19 +62,22 @@ def delay_timers(src, ticks: int, place) -> list:
 
 
 def _layers(frame, color):
-    """A frame as [(text, color)]: a text alone uses the default color."""
+    """A frame as [(text, color, (blocks right, blocks up) to move its sign)]: a text alone uses the default color."""
     if isinstance(frame, str):
-        return [(frame, color)]
-    return [(text, layer_color) for text, layer_color in frame]
+        frame = [(frame, color)]
+    return [(*layer, (0, 0))[:3] for layer in frame]
 
 
 def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0, 0), frame_ticks: int = 4, *,
                    sign=SmallDigitalSign, color: str = "DF7F01", loop: bool = True, switch: bool = True,
                    doglitchweld: bool = True, align: bool = True, center: bool = True, dedupe: bool = True,
-                   logic_pos: Pos | Sequence | None = None, logic_width: int = 8) -> SignAnimation:
+                   logic_pos: Pos | Sequence | None = None, logic_width: int = 8,
+                   enable_pos: Pos | Sequence | None = None) -> SignAnimation:
     """Plays `frames` on Digital Signs, `frame_ticks` ticks each (40 ticks per second).
 
-    frames: a text per frame, or for each frame a list of (text, color) layers (one sign each).
+    frames: a text per frame, or for each frame a list of layers, one sign each: (text, color), or
+        (text, color, (blocks right, blocks up)) to move its sign from pos. Also a PixelPicture per
+        frame (sign_pixels.animation_to_pixels), which is centered on the center of a sign at pos.
     color: the color of the texts given without one ("DF7F01", the signs' default, shows cyan).
     pos: position of the signs (all frames and layers in this one spot, default rotation).
     loop: start over after the last frame; else play once each time `enable` turns on.
@@ -88,18 +93,20 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         per distinct frame (this adds 1 tick before every frame shows, the same for all).
     logic_pos: where the logic goes, or its lowest left part if it is in rows (default: right
         behind the signs).
+    enable_pos: where `enable` goes (default: on the left of the logic, or first in its rows).
     """
     pos = check_pos(pos)
     if not frames:
         raise ValueError("no frames")
     if frame_ticks < 1:
         raise ValueError(f"frame_ticks must be at least 1, got {frame_ticks}")
-    layered = [_layers(frame, color) for frame in frames]
-    texts = [text for layers in layered for text, _ in layers]
+    drawn = {id(frame): frame.layers() for frame in frames if isinstance(frame, PixelPicture)}
+    layered = [_layers(drawn.get(id(frame), frame), color) for frame in frames]
+    texts = [text for layers in layered for text, *_ in layers]
 
     offset_blocks = 0.0
     sign_pos = pos
-    if align and all(is_grid_text(t) for t in texts):
+    if align and texts and all(is_grid_text(t) for t in texts):
         texts, offset_cells = align_grid(texts)
         font = grid_font(texts[0], sign)
         offset_blocks = offset_cells * CELL_BLOCKS[font]
@@ -113,11 +120,14 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
             offset_blocks += cells * CELL_BLOCKS[font] - blocks
             sign_pos = pos + (-blocks, 0, 0)
         it = iter(texts)
-        layered = [[(next(it), layer_color) for _, layer_color in layers] for layers in layered]
+        layered = [[(next(it), *rest) for _, *rest in layers] for layers in layered]
 
     # Logic: behind the signs, in one spot or in rows 2 blocks apart, as Timers are 2 tall. A
     # single frame only takes enable, so there is nothing to weld
-    logic_pos = check_pos(logic_pos) if logic_pos is not None else sign_pos + (0, 1, 0)
+    if logic_pos is None:
+        right = next((move[0] for layers in layered for *_, move in layers), 0)
+        logic_pos = sign_pos + (right, 1, 0)
+    logic_pos = check_pos(logic_pos)
     n, d = len(layered), frame_ticks
     weld = doglitchweld and n > 1
     count = 0
@@ -134,13 +144,15 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         logic.append(part)
         return part
 
-    enable = new(LogicGate(logic_pos + (-1, 0, 0) if weld else place(), "FFFFFF", "or"))
+    if enable_pos is None:
+        enable_pos = logic_pos + (-1, 0, 0) if weld else place()
+    enable = new(LogicGate(check_pos(enable_pos), "FFFFFF", "or"))
     made_switch = Switch(enable.pos + (-1, 0, 0), "222222") if switch else None
     if made_switch:
         _old_connect(made_switch, enable)
 
     def make_signs(layers):
-        made = [sign(sign_pos, layer_color, text) for text, layer_color in layers]
+        made = [sign(sign_pos + (right, 0, up), layer_color, text) for text, layer_color, (right, up) in layers]
         bp.add(made)
         return made
 

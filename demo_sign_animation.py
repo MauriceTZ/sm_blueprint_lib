@@ -13,6 +13,7 @@ Run from the repository root:
                                                 -> only "Sign video test", from your own GIF
                                                    or video (MP4, WebM...; needs Pillow, and
                                                    PyAV for videos: pip install pillow av)
+demo_sign_video.py plays them on a TV with much smaller pixels.
 
 A blueprint is created in your Scrap Mechanic blueprint folder if it doesn't exist yet,
 otherwise it is overwritten. If the folder can't be found, it is written to a json file in
