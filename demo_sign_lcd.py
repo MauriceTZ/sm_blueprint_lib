@@ -8,26 +8,30 @@ Run it from the repository root:
 The blueprint is saved into Scrap Mechanic's blueprint folder (found through Steam); if it
 exists it is overwritten. If the folder can't be found, it is written to a json file instead.
 
-"Sign LCD test": a 16x2 screen that starts with "Hola mundo! 1602" / "Carteles LCD áñ°". To write
-a character, on the switches below the pins: set its code on D7-D0 (red; "A" is 65, 01000001, so
-D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top row, 16-31 the bottom one), then
-press the button of E (white). It flickers for 4 ticks before its new shape. CUR (cyan) shows the
-cursor, a line under the character at that position; --no-cursor leaves it out. --no-switches leaves
-the switches and the button out, to use your own circuit: each signal goes to the lower gate of its
-pin, and a pin with nothing wired to it is a 0. The rest of the logic is in one block inside the
-bezel, or with --spread in a box behind the board, one gate per block.
+"Sign LCD test": a 16x2 screen that shows "Hola mundo! 1602" / "Carteles LCD áñ°" 3 seconds after
+placing it (--text-delay). To write a character, on the switches below the pins: set its code on
+D7-D0 (red; "A" is 65, 01000001, so D6 and D0 on) and its position on A4-A0 (yellow; 0-15 the top
+row, 16-31 the bottom one), then press the button of E (white). It flickers for 4 ticks before its
+new shape. CUR (cyan) shows the cursor, a line under the character at that position; --no-cursor
+leaves it out. --no-switches leaves the switches and the button out, to use your own circuit: each
+signal goes to the lower gate of its pin, and a pin with nothing wired to it is a 0. The rest of the
+logic is in one block inside the bezel, or with --spread in a box behind the board, one gate per block.
 
-"Sign LCD test small" and "Sign LCD test tiny" are the same screen with pixels 6 and about 8 times smaller:
-squares made of combining marks, and round dots, by turns "." "\u2e33" and "\u00b7", which have the same dot
-at three heights. Their modules are 17x9 and 17x8 blocks instead of 67x32.
+"Sign LCD test small" and "Sign LCD test tiny" are the same screen with pixels 6 and about 8 times
+smaller: squares made of combining marks, and round dots, by turns "." "\u2e33" and "\u00b7", which
+have the same dot at three heights. Their modules are 17x9 and 17x8 blocks instead of 67x32.
 
 What to look at: the letters should be solid, centered in the window and right on its surface, also
-seen from the side, and each label right over its pin. The cursor should follow the position. With
-small and tiny pixels, rows should be evenly spaced: they come from signs at three heights, with
-empty lines above or below their dot. The bodies of those signs, inside the left side of the bezel,
-shouldn't show.
+seen from the side, and each label right over its pin. The cursor should follow the position. The
+initial text should be whole, also the first time the game loads the blueprint. If some pixels are
+missing then, try a longer --text-delay.
 
 Seen in game:
+- The first time the game loads a blueprint, its gates don't start working all at once, and their
+  order changes: a text turned on by a pulse in the first tick came out with random pixels missing, or
+  didn't show, and was fine when the same blueprint was placed again.
+- The rows of small pixels are even, within a tenth of a px of the font (a pixel is 9x11.2 px), with
+  signs at three heights and empty lines above or below their dot.
 - With a counter wired to the pins (--no-switches) that writes the 256 codes, one every 6 ticks, all
   of them come out right, with the cursor under each one. In a video of it, every frame is, pixel by
   pixel, what LogicSimulator says, also while a character is being written.
@@ -99,6 +103,9 @@ def command_line():
     parser.add_argument("--charset", choices=CHARSETS, default="all",
                         help="characters it can show: all the font has, ascii, alnum (A-Z and 0-9) or digits; the "
                              "fewer they are, the fewer parts it takes (default: %(default)s)")
+    parser.add_argument("--text-delay", type=float, default=3, metavar="SECONDS",
+                        help="when the initial text shows after placing the screen, under 60; raise it if some of its "
+                             "pixels are missing the first time the game loads the blueprint (default: %(default)s)")
     parser.add_argument("--color", type=letter_colors, metavar="COLOR",
                         help="color of the letters: a hex one (FF8800), one of the paint gun (Red), or one per row "
                              "(Red,Yellow); --color list shows the ones of the paint gun")
@@ -263,13 +270,13 @@ def controls(bp, screen):
     return copy, code, position, button, cursor
 
 
-def check_writes(bp, screen, text, charset="all"):
-    """Places the screen, writes characters with switches and a button, then compares every pixel."""
+def check_writes(bp, screen, text, delay, charset="all"):
+    """Places the screen, writes characters with switches and a button once its text shows, and compares every pixel."""
     ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
     shown = [list(line.ljust(ncols)) for line in text]
     tried, code, position, button, _ = controls(bp, screen)
     sim = LogicSimulator(tried, placed=True)
-    t = 10
+    t = int(delay * 40) + 10
     count = ncols * nrows
     chars = CHARSETS[charset] or "A\u00e9B#"
     writes = [(0, chars[0]), (count - 1, chars[1]), (0, chars[2]), (min(5, count - 1), " "), (count // 2, chars[3])]
@@ -333,8 +340,10 @@ def main():
     args = parser.parse_args()
     if set(args.pixels) != {"large"} and (args.module == "none" or args.dot):
         parser.error("--module none and --dot are only for large pixels")
+    if not 0 <= args.text_delay < 60:
+        parser.error("--text-delay goes from 0 to under 60 seconds")
     options = {"module": None if args.module == "none" else args.module, "switches": args.switches,
-               "cursor": args.cursor}
+               "cursor": args.cursor, "text_delay": args.text_delay}
     for name in ("backlight", "color", "dot"):  # the library has its own defaults for these
         if getattr(args, name):
             options[name] = getattr(args, name)
@@ -347,7 +356,7 @@ def main():
         else:
             check_small_texts(screen)
         check_layout(screen, args.spread)
-        check_writes(bp, screen, text, args.charset)
+        check_writes(bp, screen, text, args.text_delay, args.charset)
         if args.cursor:
             check_cursor(bp, screen)
         save(blueprint_name(options), bp)

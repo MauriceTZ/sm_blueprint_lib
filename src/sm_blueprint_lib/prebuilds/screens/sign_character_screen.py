@@ -73,13 +73,14 @@ bit with nothing connected is a 0.
 import math
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import count as count_from, repeat
 
 from numpy import ndarray
 
 from ...blocks import PlasticBlock
 from ...bases.parts.baseboundablepart import BaseBoundablePart
 from ...blueprint import Blueprint
-from ...parts import Button, LogicGate, SmallDigitalSign, Switch
+from ...parts import Button, LogicGate, SmallDigitalSign, Switch, Timer
 from ...pos import *
 from ...sign_grid import (CELL_PX, FIGURE_SPACE, GRID_DOT, LINE_BLOCKS, LINE_PX, PUNCTUATION_SPACE, PX_BLOCKS,
                           SOLID_DOT, align_grid, full_cells, grid_cells, is_grid_text, measured_cells)
@@ -146,7 +147,7 @@ class SignCharacterScreen:
     index_switches: list  # the same for the position
     write_button: Button | None
     cursor_switch: Switch | None
-    logic: list           # every gate but the ones above
+    logic: list           # every gate but the ones above, and the Timer of the initial text, the first one
     select: list          # one AND per position, on while index_input has it
     glyphs: dict          # code -> its AND gate in the character decoder
     cursor_gates: ndarray | None  # [row, column]: the AND gate that shows the cursor there
@@ -215,18 +216,23 @@ def _trimmed(text):
     return "\n".join(line if k == longest else line.rstrip() for k, line in enumerate(lines))
 
 
-def _turn_on_when_placed(cells, rest, gate):
-    """Turns on some XOR gates wired to themselves when the lift places the blueprint, which starts with
-    every gate off, whatever state they were saved in. gate(paint, mode, active) makes the gates it takes: 1,
-    and 1 more per 255 cells. `rest` is any NOR that is on at rest: it turns on at tick 1 and `started` at
-    tick 2, for good, so a NOR of both is on just at tick 1."""
-    if not cells:
-        return
-    started = gate("888888", "or", True)
-    _old_connect([rest, started], started)
+def _turn_on_when_placed(cells, timer, rest, write, gate):
+    """Turns on some XOR gates wired to themselves once, when the lift places the blueprint, which starts with
+    every gate off, whatever state they were saved in. The first time the game loads a blueprint, its gates start
+    working one by one, in any order, so a pulse reaches only some of them: this one waits for the timer. gate(paint,
+    mode, active) makes the gates it takes: 3, and 1 more per 255 cells. `rest` are NOR gates that are on at rest:
+    the timer starts when all of them work. `write` is on when something else changes the cells: if that happens
+    first, they stay as they are."""
+    waiting = gate("888888", "nor")   # on from the start until the timer ends
+    ready = gate("888888", "and")
+    done = gate("888888", "or", True)  # on from then on, also if a world loads with the gates as they were
+    _old_connect([waiting, *rest], ready)
+    _old_connect(ready, timer)
+    _old_connect([timer, write, done], done)
+    _old_connect([timer, done], waiting)
     for n in range(0, len(cells), 255):
-        turn_on = gate("00FF00", "nor")
-        _old_connect([rest, started], turn_on)
+        turn_on = gate("00FF00", "and")  # for a tick: waiting turns off one after the timer turns on
+        _old_connect([timer, waiting], turn_on)
         _old_connect(turn_on, cells[n:n + 255])
 
 
@@ -521,8 +527,8 @@ def _small_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, k
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
-                          text: str | Sequence[str] = "", color: str | Sequence | None = None,
-                          pixels: str = "large", module: str | None = "blue",
+                          text: str | Sequence[str] = "", text_delay: float = 3,
+                          color: str | Sequence | None = None, pixels: str = "large", module: str | None = "blue",
                           backlight: type[BaseBoundablePart] = PlasticBlock,
                           charset: str | None = None, cursor: bool = True, doglitchweld: bool = True,
                           switches: bool = True, dot: str | None = None, pitch: str = FIGURE_SPACE * 2,
@@ -533,7 +539,11 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     pos: the text is centered on a Small sign at pos (the signs themselves are moved left by
         whole blocks). It faces the same way as a sign placed there.
     text: what it shows when placed, one string per row (or rows separated by "\\n"). The lift places
-        blueprints with every gate off, so it takes some gates to turn it on: 1, and 1 per 255 strokes.
+        blueprints with every gate off, so it takes some parts to turn it on: a Timer, 3 gates and
+        1 more per 255 strokes.
+    text_delay: seconds from then until the text shows, under 60. The first time the game loads a
+        blueprint, its gates start working one by one: raise it if some pixels of the text are
+        missing then. If something is written before, the text doesn't show.
     color: the color of the letters, "FF0000" or (255, 0, 0): one for all, a list with one per
         row, or a list per row with one per position. It takes no extra parts, but stays with
         the position whatever is written there. It is the paint color of the signs; their
@@ -576,6 +586,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     """
     pos = check_pos(pos)
     count = ncols * nrows
+    if not 0 <= text_delay < 60:
+        raise ValueError(f"text_delay goes from 0 to under 60 seconds, got {text_delay!r}")
     if count > 253:  # a shared gate connects to every position and to 2 more
         raise ValueError(f"{count} characters: a gate takes 255 connections, so at most 253 fit")
     if not pitch or set(pitch) - set(_BLANK_PX):
@@ -619,14 +631,19 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     elif doglitchweld:
         origin = layout.weld_pos
 
+    # The logic goes all in one block, or one part per block of the box, by rows from its lowest corner. The
+    # Timer of the initial text, if there is any, is the first one and 2 blocks tall
+    starts = any(_glyph_mask(ord(char)) for row in shown for char in row)
+    places = repeat(origin) if doglitchweld else (
+        origin + (x, layer, z) for layer in count_from() for z in range(box_height) for x in range(box_width)
+        if not (starts and (x, layer, z) == (0, 0, 1)))
     logic = []
+    if starts:
+        logic.append(Timer(next(places), "00FF00", divmod(int(text_delay * 40), 40)))
 
     def gate(paint, mode, active=False):
-        """A gate of the logic, in the same block as the rest or in the next one of the box, which is
-        filled by rows from its lowest corner. One that is on at rest has to start on (active)."""
-        n = 0 if doglitchweld else len(logic)
-        layer, n = divmod(n, box_width * box_height)
-        made = LogicGate(origin + (n % box_width, layer, n // box_width), paint, mode)
+        """A gate of the logic. One that is on at rest has to start on (active)."""
+        made = LogicGate(next(places), paint, mode)
         made.controller.active = active
         logic.append(made)
         return made
@@ -646,10 +663,12 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     _old_connect(delays[1], [delays[2], hold])
     _old_connect(delays[2], [late_glyphs, late_toggles])
     _old_connect(late_toggles, hold)
+    rest = [write_off, hold]
     odd = len(strokes) % 2 == 1
     if odd:  # the last stroke is turned off once, 1 tick later, as its loop is 1 tick longer
         hold_last = gate("FF0000", "nor", True)
         _old_connect([delays[0], late_toggles], hold_last)
+        rest.append(hold_last)
 
     picks = [gate("0000FF", "nor") for _ in strokes]
     _old_connect(hold, picks[:-1] if odd else picks)
@@ -705,7 +724,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             cursor_signs[r, c] = made[len(strokes):]
             _old_connect([chosen, cursor_pin], cursor_gates[r, c])
             _old_connect(cursor_gates[r, c], list(cursor_signs[r, c]))
-    _turn_on_when_placed([cell for cell in cells.flat if cell.controller.active], write_off, gate)
+    if starts:
+        _turn_on_when_placed([cell for cell in cells.flat if cell.controller.active], logic[0], rest, write, gate)
     bp.add([list(signs.flat), list(cursor_signs.flat) if cursor else [], logic, list(char_input.flat),
             list(index_input.flat), write, char_switches, index_switches, layout.others]
            + [part for part in (cursor_pin, write_button, cursor_switch, layout.window) if part])

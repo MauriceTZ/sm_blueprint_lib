@@ -220,8 +220,8 @@ def test_parts():
 
 
 def test_layout():
-    every = ({}, {"module": "green", "switches": False}, {"doglitchweld": False}, {"module": None}, {"module": None, "doglitchweld": False},
-             {"module": None, "backdrop": None}, {"cursor": False}, {"module": None, "cursor": False})
+    every = ({"text": "1"}, {"module": "green", "switches": False}, {"doglitchweld": False, "text": "1"}, {"module": None},
+             {"module": None, "doglitchweld": False, "text": "1"}, {"module": None, "backdrop": None}, {"cursor": False}, {"module": None, "cursor": False})
     for ncols, nrows, charset, count in ((16, 2, None, 8), (1, 1, None, 8), (2, 1, "0123456789", 8), (20, 4, "0123456789", 4)):
         for options in every[:count]:
             label = f"{ncols}x{nrows} {charset or 'all'} {options}"
@@ -401,8 +401,8 @@ def test_small_pixels():
 
 def test_small_module():
     for ncols, nrows, charset in ((16, 2, None), (1, 1, None), (2, 1, "01"), (20, 4, "0123456789"), (40, 2, "01")):
-        for options in ({"pixels": "small"}, {"pixels": "tiny"}, {"pixels": "small", "module": "green", "switches": False, "cursor": False},
-                        {"pixels": "tiny", "doglitchweld": False}):
+        for options in ({"pixels": "small", "text": "1"}, {"pixels": "tiny"}, {"pixels": "small", "module": "green", "switches": False, "cursor": False},
+                        {"pixels": "tiny", "doglitchweld": False, "text": "1"}):
             label = f"{ncols}x{nrows} {charset or 'all'} {options}"
             bp = Blueprint()
             screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset, **options)
@@ -477,17 +477,63 @@ def test_colors():
 
 
 def test_initial_text():
+    """The lift places a screen with every gate off, and a world loads with them as they were."""
     text = ["Hi!", "\u00e9\u00b0"]
-    bp, screen, *_ = build(4, 2, text)
-    shown, lit = [line.ljust(4) for line in text], [cell for cell in screen.cells.flat if cell.controller.active]
-    # The lift places it with every gate off and a loaded world with the gates as they were
-    for placed, changes in ((True, [(2, True)] * len(lit)), (False, [])):
-        sim = LogicSimulator(bp, placed=placed)
-        history = sim.run(until=20, watch=list(screen.cells.flat))
-        check(wrong_pixels(sim, screen, shown) == 0, f"placed={placed}: the text it starts with")
-        check([change for seen in history.values() for change in seen] == changes, f"placed={placed}: each stroke turns on once")
-    check(all(s.controller.active == c.controller.active for s, c in zip(screen.signs.flat, screen.cells.flat)),
-          "each sign starts as its cell")
+    shown = [line.ljust(4) for line in text]
+    for options, tick in (({}, 125), ({"text_delay": 0}, 5), ({"text_delay": 1.05, "pixels": "small", "doglitchweld": False}, 47),
+                          ({"charset": "Hi!\u00e9\u00b0"}, 125)):
+        bp, screen, *_ = build(4, 2, text, **options)
+        lit = [cell for cell in screen.cells.flat if cell.controller.active]
+        for placed, changes in ((True, [(tick, True)] * len(lit)), (False, [])):
+            sim = LogicSimulator(bp, placed=placed)
+            history = sim.run(until=400, watch=list(screen.cells.flat))
+            check(wrong_pixels(sim, screen, shown) == 0, f"{options}, placed={placed}: the text it starts with")
+            check([change for seen in history.values() for change in seen] == changes, f"{options}, placed={placed}: each stroke turns on once")
+        check(all(s.controller.active == c.controller.active for s, c in zip(screen.signs.flat, screen.cells.flat)), "each sign starts as its cell")
+        parts = len(bp.bodies[0].childs) - len(build(4, 2, **options)[0].bodies[0].childs)
+        check(parts == 5 and isinstance(screen.logic[0], Timer), f"{options}: the text takes {parts} parts")
+    # The first time the game loads it, each gate starts to work at some moment, in any order
+    for options in ({}, {"pixels": "small", "charset": "Hi!\u00e9\u00b0"}):
+        bp, screen, *_ = build(4, 2, text, text_delay=1, **options)
+        for load_ticks in (3, 10, 40):
+            for seed in range(8):
+                sim = LogicSimulator(bp, placed=True, load_ticks=load_ticks, seed=seed)
+                sim.run(until=load_ticks + 60)
+                check(wrong_pixels(sim, screen, shown) == 0, f"{options}: gates that start in {load_ticks} ticks, order {seed}")
+    # Even if that takes 4 times the delay it often works, as the Timer waits for the slowest of a few gates (12 of 20
+    # come out right without waiting for them)
+    right = 0
+    for seed in range(20):
+        sim = LogicSimulator(bp, placed=True, load_ticks=160, seed=seed)
+        sim.run(until=300)
+        right += wrong_pixels(sim, screen, shown) == 0
+    check(right >= 16, f"gates that start in 160 ticks, with a delay of 40: {right} of 20 right")
+    # More strokes than a gate can turn on
+    eights = ["8" * 16] * 2
+    bp, screen, *_ = build(16, 2, eights, "0123456789", text_delay=0, pixels="small")
+    sim, count = LogicSimulator(bp, placed=True), sum(cell.controller.active for cell in screen.cells.flat)
+    sim.run(until=60)
+    more = len(bp.bodies[0].childs) - len(build(16, 2, "", "0123456789", pixels="small")[0].bodies[0].childs)
+    check(wrong_pixels(sim, screen, eights) == 0 and more == 4 + -(-count // 255) == 7, f"{count} strokes at once, with {more} parts")
+    # A write before the text leaves it out, and one at any other moment is one more character, never a mix
+    bp, screen, chars, _, write, _ = build(4, 2, text, text_delay=0.5)
+    seen = set()
+    for tick in range(5, 45):
+        sim = LogicSimulator(bp, placed=True)
+        set_value(sim, chars, ord("E"), tick)
+        sim.press(write, tick, 3)
+        sim.run(until=100)
+        found = [name for name, rest in (("text", shown), ("blank", ["    "] * 2)) if wrong_pixels(sim, screen, ["E" + rest[0][1:], rest[1]]) == 0]
+        check(len(found) == 1, f"a write at tick {tick} mixes with the text")
+        seen.update((name, tick) for name in found)
+    first = min(tick for name, tick in seen if name == "text")
+    check(20 < first < 28 and all((name == "text") == (tick >= first) for name, tick in seen), f"writes from tick {first} on keep the text")
+    for wrong in (-1, 60):
+        try:
+            build(4, 2, text, text_delay=wrong)
+            check(False, f"text_delay={wrong} was accepted")
+        except ValueError:
+            pass
 
 
 def test_writes():
@@ -504,11 +550,11 @@ def test_writes():
 def random_writes(charset, period=7, late=0, **options):
     """Writes a character every `period` ticks, code and index set `late` ticks after write, with the cursor on."""
     rng = random.Random(7)
-    bp, screen, chars, index, write, cursor = build(4, 2, ["12", "34"], charset, **options)
+    bp, screen, chars, index, write, cursor = build(4, 2, ["12", "34"], charset, text_delay=0, **options)
     shown = [list("12  "), list("34  ")]
     sim = LogicSimulator(bp, placed=True)
     sim.set_input(cursor, True, 0)
-    t = 5
+    t = 10  # the text is there from tick 5 on
     codes = (sorted(LCD_GLYPHS) if charset is None else list(map(ord, charset))) + [32, 0]
     for _ in range(40):
         position, code = rng.randrange(8), rng.choice(codes)
@@ -550,7 +596,7 @@ def test_cursor():
     for ncols, nrows, options in ((16, 2, {}), (5, 1, {"switches": False}), (3, 2, {"module": None, "doglitchweld": False}),
                                   (2, 2, {"dot": "#"}), (1, 1, {}), (4, 2, {"pixels": "small"}), (3, 1, {"pixels": "tiny"})):
         label = f"{ncols}x{nrows} {options}"
-        bp, screen, _, index, _, cursor = build(ncols, nrows, "8" * ncols, "0123456789", **options)
+        bp, screen, _, index, _, cursor = build(ncols, nrows, "8" * ncols, "0123456789", text_delay=0, **options)
         sim, count = LogicSimulator(bp, placed=True), ncols * nrows
         gates, cells = list(screen.cursor_gates.flat), [c.controller.id for c in screen.cells.flat]
         sim.run(until=9)
