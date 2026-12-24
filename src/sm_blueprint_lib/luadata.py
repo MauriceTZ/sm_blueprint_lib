@@ -75,51 +75,65 @@ def _lz4_decompress(src: bytes) -> bytes:
 
 def _lz4_length(n: int) -> bytes:
     """Extra length bytes after a nibble of 15."""
-    out = bytearray()
     n -= 15
-    while n >= 255:
-        out.append(255)
-        n -= 255
-    out.append(n)
-    return bytes(out)
+    return b"\xff" * (n // 255) + bytes([n % 255])
+
+
+def _match_cost(size):
+    """Bytes that a match takes: a byte with lengths, 2 for how far back it is, and more for the longer ones."""
+    return 3 if size < 19 else 4 + (size - 19) // 255
 
 
 def _lz4_compress(src: bytes) -> bytes:
-    """Greedy LZ4 block compressor (4-byte matches, like LZ4_compress_default). It respects
-    the block rules: the last 5 bytes are literals and no match starts in the last 12."""
-    n = len(src)
-    out = bytearray()
-    last_match_start = n - 12
-    table = {}
-    anchor = i = 0
-    while i < last_match_start:
-        key = src[i:i + 4]
-        candidate = table.get(key)
-        table[key] = i
-        if candidate is None or i - candidate > 0xFFFF:
-            i += 1
-            continue
-        length = 4
-        while i + length < n - 5 and src[candidate + length] == src[i + length]:
-            length += 1
-        literals = src[anchor:i]
-        token_lit = min(len(literals), 15)
-        token_match = min(length - 4, 15)
-        out.append(token_lit << 4 | token_match)
-        if token_lit == 15:
+    """As small an LZ4 block as there can be, within 0.3%: the texts of signs take most of some blueprints, and the game
+    doesn't place one that is too big (see demo_sign_video.py). It respects the rules of a block: the last 5 bytes are
+    literals, and the last match starts at least 12 bytes before the end.
+
+    A literal costs a byte, and a match 3, or 4 if it is longer than 18. For each number of bytes spent, one after
+    another, it finds how far they can get. Only the furthest place matters, as whatever repeats from an earlier one also
+    does from there on. From it, it is best to copy as much as possible, or 18 to save a byte."""
+    end, last_start = len(src) - 5, len(src) - 12
+    at = spent = 0
+    taken = [None]  # for each number of bytes, the match that gets there, (start, length, offset), or None: a literal
+    offers = {}     # for some of the next ones, how far they get and that match
+    match_end = offset = 0  # the last match found: from any place before its end, the rest of it is a match too
+    while at <= last_start or offers:
+        if at <= last_start:
+            length = max(match_end - at, 3)
+            while at + length < end:
+                found = src.rfind(src[at:at + length + 1], max(0, at - 0xFFFF), at + length)
+                if found < 0:
+                    break
+                length += 1
+                while at + length < end and src[found + length] == src[at + length]:
+                    length += 1
+                match_end, offset = at + length, at - found
+            if match_end - at > 3:
+                for size in {min(length, 18), length}:
+                    cost = spent + _match_cost(size)
+                    offers[cost] = max(offers.get(cost, (0,)), (at + size, (at, size, offset)))
+        spent += 1
+        furthest, match = offers.pop(spent, (0, None))
+        taken.append(match if furthest > at + 1 else None)
+        at = max(at + 1, furthest)
+    matches = []
+    while spent > 0:
+        match = taken[spent]
+        if match:
+            matches.append(match)
+        spent -= _match_cost(match[1]) if match else 1
+    out, done = bytearray(), 0
+    for start, size, offset in matches[::-1] + [(len(src), 0, 0)]:  # the last sequence has literals only
+        literals = src[done:start]
+        out.append(min(len(literals), 15) << 4 | min(max(size - 4, 0), 15))
+        if len(literals) >= 15:
             out += _lz4_length(len(literals))
         out += literals
-        out += struct.pack("<H", i - candidate)
-        if token_match == 15:
-            out += _lz4_length(length - 4)
-        i += length
-        anchor = i
-    literals = src[anchor:]
-    token_lit = min(len(literals), 15)
-    out.append(token_lit << 4)
-    if token_lit == 15:
-        out += _lz4_length(len(literals))
-    out += literals
+        if size:
+            out += struct.pack("<H", offset)
+        if size >= 19:
+            out += _lz4_length(size - 4)
+        done = start + size
     return bytes(out)
 
 

@@ -13,6 +13,7 @@ Run from the repository root:
                                                 -> only "Sign video test", from your own GIF
                                                    or video (MP4, WebM...; needs Pillow, and
                                                    PyAV for videos: pip install pillow av)
+demo_sign_video.py plays them on a TV with much smaller pixels.
 
 A blueprint is created in your Scrap Mechanic blueprint folder if it doesn't exist yet,
 otherwise it is overwritten. If the folder can't be found, it is written to a json file in
@@ -95,8 +96,8 @@ from the font) is nearest.
 
 How the frames are switched: sm.sign_animation (prebuilds/sign_animation.py) puts one sign per
 frame in one spot and turns them on one after another with a loop of delays; each sign is
-driven by one part (a frame that repeats shares its signs, through an OR gate fed by every delay
-where it shows). The grid text helpers (GRID_RAMP, align_grid, with_full_line...) come from
+driven by one part (what repeats in several frames shares its signs, through an OR gate fed by
+the delays of all of them). The grid text helpers (GRID_RAMP, align_grid, with_full_line...) come from
 sm.sign_grid. Every loop is simulated before saving, to check that exactly one frame is on at
 each tick.
 """

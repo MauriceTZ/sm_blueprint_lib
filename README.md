@@ -154,9 +154,40 @@ layers = sm.image_to_color_layers("picture.png", cols=40, colors=6)
 frames, ticks = sm.animation_to_grid("clip.gif", cols=40)     # frames and their speed
 sm.sign_animation(bp, frames, pos=(0, 0, 12), frame_ticks=ticks)
 ```
-`animation_to_grid` also reads videos (MP4, WebM, MOV...; needs PyAV: `pip install av`), since many "GIFs" online are really short videos in a loop. It samples the animation every `frame_ticks` ticks, so it plays at its real speed whatever its frame rate (a 30 fps video gives 2 ticks per frame, 20 per second; pass `frame_ticks=1` for 40); `start`, `duration` and `max_frames` take part of it. Frames that repeat, like a held frame, share their signs.
+`animation_to_grid` also reads videos (MP4, WebM, MOV...; needs PyAV: `pip install av`), since many "GIFs" online are really short videos in a loop. It samples the animation every `frame_ticks` ticks, so it plays at its real speed whatever its frame rate (a 30 fps video gives 2 ticks per frame, 20 per second; pass `frame_ticks=1` for 40); `start`, `duration` and `max_frames` take part of it. What repeats shares its signs: a held frame, one that comes back, or just a layer of color that several frames have in common.
 Black is left blank, since the text is bright on the sign's dark screen: cells darker than `black` (0-1, 0.1 by default) get a blank. Under 0.113 a cell is blank anyway, as that is closer to nothing than to `~`, the lightest character; raise `black` to blank more. In color pictures, the colors are picked by hue from the cells that get drawn (brightness picks the character), so a black background takes none of them, and colors that look the same are merged; black in a given list of colors is dropped.
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
+
+#### Videos in small pixels
+`sign_video` builds a TV that plays a GIF or a video in pixels of 0.108 x 0.100 blocks: 13.5 of them in the place of a cell of the character grid. Each one is a blank with up to 4 combining marks over it, which take no width, and the part of the pixel they cover together gives its gray: 13 fills (`sm.PIXEL_FILLS`), from a thin line to a nearly solid square.
+```python
+tv = sm.sign_video(bp, "clip.mp4", cols=64, pos=(0, 0, 5))  # a GIF, a video (needs PyAV) or a list of pictures
+# tv.switch turns it on and off; anything else can drive it too: sm.connect(button, tv.enable)
+```
+The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A sign draws one of every 6 rows of pixels, so a frame takes up to 6 signs for each color of text, whatever its size, and a Timer:
+
+| `colors` | signs per frame | |
+|---|---|---|
+| `None` (default) | 12 | grays, with white text and a dark gray for the shadows (`sm.GRAYS`) |
+| `["FFFFFF"]` | 6 | grays with white text only: worse shadows, but 60% of the text |
+| a number or a list | up to 6 each | color: as many as that picked from the video, or the given ones |
+
+The darkest gray looks 17% as bright as white, so darker tones are a pattern of that one and blank pixels, and so are the ones between two grays (`dither=False` takes the nearest one instead, better for flat drawings). A lower `gamma` than 2.2 makes a dark video lighter.
+
+How large a video can be depends on its text. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
+
+So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint, but what barely moves stays still and the colors get rougher. `demo_sign_video.py` looks for the least `steady` with which yours fits. For a video of 5 s, 70 frames in which nearly everything moves, it was:
+
+| pixels | colors | `steady` |
+|---|---|---|
+| 140x151 | 64 | 0.048 |
+| 200x216 | 2 grays | 0.049 |
+| 200x216 | 64 | 0.109 |
+| 300x324 | 64 | 0.25, the most that it tries: blocks are visible |
+
+The number of colors matters little (16 of them take 12% less than 64), so if a video looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`.
+
+`animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 
 #### Character screen of Digital Signs
 `sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) as solid rectangles placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.

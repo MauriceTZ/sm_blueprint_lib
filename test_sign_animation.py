@@ -37,6 +37,30 @@ def timelines(bp, switch, parts, t_on, t_off, end):
     return out
 
 
+def check_shown(bp, anim, loops, label):
+    """Plays it for some loops: from when it starts, the signs of one frame are on at each tick, and no others, in order;
+    then it stops. The first frame has to have signs."""
+    inputs = {}
+    for part in bp.bodies[0].childs:
+        for target in getattr(getattr(part, "controller", None), "controllers", None) or []:
+            inputs.setdefault(target.id, []).append(part)
+    signs = {builtins.id(s): s for frame in anim.frames for s in frame}
+    check(all(len(inputs.get(s.controller.id, [])) == 1 for s in signs.values()), f"{label}: a sign without one input")
+    source = {key: builtins.id(inputs[s.controller.id][0]) for key, s in signs.items()}
+    parts = {builtins.id(p): p for frame in anim.drivers for p in frame}
+    for k, (frame, drivers) in enumerate(zip(anim.frames, anim.drivers)):
+        check({source[builtins.id(s)] for s in frame} <= set(map(builtins.id, drivers)), f"{label}: the drivers of frame {k}")
+    n, d = len(anim.frames), anim.frame_ticks
+    off = 10 + loops * n * d
+    end = off + 3 * n * d + 20
+    on = dict(zip(parts, timelines(bp, anim.switch, list(parts.values()), 10, off, end)))
+    shown = [{key for key, part in source.items() if on[part][t]} for t in range(end + 1)]
+    first = next(t for t, now in enumerate(shown) if now)
+    wrong = [t for t in range(first, off) if shown[t] != set(map(builtins.id, anim.frames[(t - first) // d % n]))]
+    check(not wrong, f"{label}: not the signs of its frame at ticks {wrong[:5]}")
+    check(not shown[end], f"{label}: it doesn't stop")
+
+
 def test_loops():
     for n in (2, 3, 10):
         for d in (1, 2, 3, 7, 41):
@@ -45,7 +69,7 @@ def test_loops():
             loop = n * d
             t_on, t_off = 10, 10 + 3 * loop + 5
             end = t_off + 3 * loop + 20
-            on = timelines(bp, anim.switch, anim.drivers, t_on, t_off, end)
+            on = timelines(bp, anim.switch, [driver for [driver] in anim.drivers], t_on, t_off, end)
             label = f"n={n} d={d}"
             check(len(anim.frames) == len(anim.drivers) == n, f"{label}: {len(anim.frames)} frames")
             first = next((t for t in range(end + 1) if on[0][t]), None)
@@ -103,6 +127,18 @@ def test_single_frame():
     anim = sign_animation(bp, ["only"])
     on = timelines(bp, anim.switch, anim.stages, 10, 30, 60)
     check(on[0][15] and not on[0][40], "a single frame is on while enabled")
+    # More layers than a gate can turn on: more gates
+    for doglitchweld in (True, False):
+        bp, layers = Blueprint(), [(f"{k}", "FFFFFF") for k in range(600)]
+        anim = sign_animation(bp, [layers], doglitchweld=doglitchweld, align=False)
+        [signs], [drivers] = anim.frames, anim.drivers
+        check([sign.text for sign in signs] == [text for text, _ in layers] and len(drivers) == 3, f"600 layers: {len(signs)} signs, {len(drivers)} gates")
+        lit = [target.id for driver in drivers for target in driver.controller.controllers]
+        check(sorted(lit) == sorted(sign.controller.id for sign in signs), "a gate for each sign")
+        check(max(len(part.controller.controllers) for part in anim.logic) <= 255, "outputs of a gate")
+        check(len({(p.pos.x, p.pos.y, p.pos.z) for p in anim.logic}) == (2 if doglitchweld else 4), "where the gates are")
+        on = timelines(bp, anim.switch, drivers, 10, 30, 60)
+        check(all(shown[15] and not shown[40] for shown in on), "600 layers are on while enabled")
 
 
 def test_parts():
@@ -321,7 +357,7 @@ def test_black():
     bp = Blueprint()
     layers = image_to_color_layers(img, 20)
     anim = sign_animation(bp, [layers, [], layers], frame_ticks=2)
-    check(anim.frames[1] == [] and anim.frames[0] is anim.frames[2], "frame without layers")
+    check(anim.frames[1] == [] and anim.frames[0] == anim.frames[2], "frame without layers")
     LogicSimulator(bp)
 
 
@@ -361,21 +397,8 @@ def test_dedupe():
     anim = sign_animation(bp, ["a", "b", "a", "a", "c"], frame_ticks=2)
     signs = {builtins.id(s) for frame in anim.frames for s in frame}
     check(len(signs) == 3, f"repeated frames share signs: {len(signs)} signs for 3 distinct frames")
-    check(anim.frames[0] is anim.frames[2] is anim.frames[3], "frames 0, 2 and 3 show the same signs")
-    unique = list({builtins.id(p): p for p in anim.drivers}.values())
-    on = timelines(bp, anim.switch, unique, 10, 200, 260)
-    first = next(t for t in range(len(on[0])) if any(s[t] for s in on))
-    bad = []
-    for t in range(first, 200):
-        shown = [p for p, s in zip(unique, on) if s[t]]
-        if shown != [anim.drivers[(t - first) // 2 % 5]]:
-            bad.append(t)
-    check(not bad, f"deduped frames: wrong frame shown at ticks {bad[:5]}")
-    inputs = Counter()
-    for part in bp.bodies[0].childs:
-        for target in getattr(getattr(part, "controller", None), "controllers", None) or []:
-            inputs[target.id] += 1
-    check(all(inputs[s.controller.id] == 1 for frame in anim.frames for s in frame), "one input per sign")
+    check(anim.frames[0] == anim.frames[2] == anim.frames[3], "frames 0, 2 and 3 show the same signs")
+    check_shown(bp, anim, 3, "repeated frames")
     # More than 250 repeats: a second copy of the signs, so no gate gets too many inputs
     bp = Blueprint()
     anim = sign_animation(bp, ["x"] * 300 + ["y"], frame_ticks=1)
@@ -383,9 +406,51 @@ def test_dedupe():
     check(len(copies) == 2, f"300 repeats use {len(copies)} copies of the sign")
     LogicSimulator(bp)
 
+
+def test_shared_layers():
+    """Layers that repeat have a single sign, on in all of their frames, and a gate for the ones that go together."""
+    back, edge, a, b, c = ("88", "FF0000"), ("77", "FF0000"), ("8", "FFFFFF"), ("7", "FFFFFF"), ("8", "FFFFFF", (0, 1))
+    for name, frames, signs, gates in (
+            ("a background", [[back, a], [back, b], [back, a], [c], [], [back, c]], 4, 4),
+            ("two that go together", [[back, edge, a], [edge, back, b], [edge, back]], 4, 3),
+            ("the same one twice in a frame", [[a, a], [b], [c]], 4, 0),
+            ("nothing in common", [[back, a], [b], [edge]], 4, 0)):
+        for d in (1, 3):
+            bp = Blueprint()
+            anim = sign_animation(bp, frames, frame_ticks=d, align=False)
+            made = {builtins.id(s) for shown in anim.frames for s in shown}
+            stages = set(map(builtins.id, anim.stages))
+            shows = {builtins.id(p) for drivers in anim.drivers for p in drivers} - stages
+            check((len(made), len(shows)) == (signs, gates), f"{name}: {len(made)} signs and {len(shows)} gates")
+            for layers, shown in zip(frames, anim.frames):
+                wanted = [(text, color, *(move[0] if move else (0, 0))) for text, color, *move in layers]
+                check([(s.text, s.color, s.pos.x, s.pos.z) for s in shown] == wanted, f"{name}: the signs of a frame")
+            check_shown(bp, anim, 4, f"{name}, {d} ticks")
+            # In the blueprint, the ones that look alike are together, so that it takes less to place it
+            order = [(p.color, p.text) for p in bp.bodies[0].childs if isinstance(p, SmallDigitalSign)]
+            check(order == sorted(order) and len(order) == signs, f"{name}: the order of the signs in the blueprint")
+    # Two frames of 1 tick, which play twice per loop
+    bp = Blueprint()
+    anim = sign_animation(bp, [[back, a], [back, b]], frame_ticks=1)
+    check(anim.frames[0][0] is anim.frames[1][0] and len(anim.frames) == len(anim.drivers) == 2, "two fast frames share a sign")
+    check_shown(bp, anim, 6, "two fast frames")
+    # Without dedupe, each frame has its own
+    anim = sign_animation(Blueprint(), [[back, a], [back, b]], dedupe=False)
+    check(anim.frames[0][0] is not anim.frames[1][0], "dedupe=False")
+    # Many layers, or many frames with the same one: no part takes more than 255 connections either way
+    for name, frames in (("300 layers", [[(f"{k + 1000}", "FFFFFF") for k in range(300)], [a], [b]]), ("300 frames", [[back, (f"{k}", "FFFFFF")] for k in range(300)])):
+        bp = Blueprint()
+        anim = sign_animation(bp, frames, frame_ticks=1, align=False)
+        outputs = {p.controller.id: len(p.controller.controllers or []) for p in anim.logic}
+        inputs = Counter(target.id for p in anim.logic for target in p.controller.controllers or [])
+        check(max(outputs.values()) <= 255 and max(inputs.values()) <= 255, f"{name}: {max(outputs.values())} outputs, {max(inputs.values())} inputs")
+        check_shown(bp, anim, 2, name)
+
+
 if __name__ == "__main__":
     for test in (test_loops, test_both_ways, test_long_frames, test_play_once, test_single_frame, test_parts, test_layout, test_align,
-                 test_center, test_full_line, test_ramp, test_pictures, test_black, test_video, test_dedupe):
+                 test_center, test_full_line, test_ramp, test_pictures, test_black, test_video, test_dedupe,
+                 test_shared_layers):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")

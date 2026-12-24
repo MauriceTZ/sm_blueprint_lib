@@ -19,5 +19,6 @@ from .blocks import *
 from .simulator import *
 from .luadata import *
 from .sign_grid import *
+from .sign_pixels import *
 
 from .preview import *
