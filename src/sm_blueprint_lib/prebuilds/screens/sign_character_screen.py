@@ -43,23 +43,24 @@ over it, right on its surface. The pins work: D7-D0 are the gates of the charact
 write, CUR shows the cursor and the A ones are the position's. Each pixel is a solid rectangle:
 sign_grid.SOLID_DOT, or GRID_DOT on the signs that draw several.
 
-Pixels. A row of "large" ones is a line of text, 0.6 blocks tall. With one sign per pixel, rows can be
+Pixels. A row of "large" ones is a line of text, 0.6 blocks tall. With a sign per pixel, rows can be
 closer than lines, as three things move what a sign draws by less than a line:
     - an empty line before or after it, half a line, since the game centers the whole text;
     - the sign itself, a block up or down. 3 blocks are as tall as 5 lines, so along with half lines
       that makes every sixth of a line, 11.2 px;
     - the character: the font has the same round dot, 7 px wide, at several heights. Those of ".",
       "\u2e33" (U+2E33) and "\u00b7" (U+00B7) are 7 px apart, one right on top of the other.
-Rows of "small" pixels are a sixth of a line apart, so one dot is enough: a solid square made of
-combining marks, 8x10 px in 9x11.2, about the proportions of the large ones. Rows of "tiny" ones are
-a ninth of a line apart and take those three characters by turns, so a character with the blank row
-under it is just as tall as a line of text. What a sign draws in one text is still a line apart or in
-the same row, so strokes of several pixels don't pay off and there is one per pixel.
+Rows of "tiny" pixels are a ninth of a line apart, 7.4 px, and take those three characters by turns, so
+a character with the blank row under it is just as tall as a line of text. Columns are 7 px apart.
+A dot takes 13 px in its text, so signs that draw several pixels don't pay off: there is one for each.
+
+Start. The lift places a blueprint with every gate off, so the screen starts blank. The first time the
+game loads it, its gates don't start working all at once: wait a few seconds before writing.
 
 Layout. The logic is glitch-welded too (doglitchweld): every gate in one block out of sight or, if
 not, one per block in a box behind the screen. The ones of the inputs stay within reach, one per
-block, with a Switch per bit, a Button to write and a Switch for the cursor (switches). Everything
-is in one piece.
+block, with a Switch per bit, a Button to write and a Switch for the cursor on their front
+(switches). Everything is in one piece.
 
 Writing: set the character code on char_input and the position on index_input (0 is the top
 left one, row by row) and turn write on, all at the same tick, and keep them 7 ticks. Its
@@ -73,14 +74,13 @@ bit with nothing connected is a 0.
 import math
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import count as count_from, repeat
 
 from numpy import ndarray
 
 from ...blocks import PlasticBlock
 from ...bases.parts.baseboundablepart import BaseBoundablePart
 from ...blueprint import Blueprint
-from ...parts import Button, LogicGate, SmallDigitalSign, Switch, Timer
+from ...parts import Button, LogicGate, SmallDigitalSign, Switch
 from ...pos import *
 from ...sign_grid import (CELL_PX, FIGURE_SPACE, GRID_DOT, LINE_BLOCKS, LINE_PX, PUNCTUATION_SPACE, PX_BLOCKS,
                           SOLID_DOT, align_grid, full_cells, grid_cells, is_grid_text, measured_cells)
@@ -110,25 +110,14 @@ _ALNUM_STROKES = (
 )
 
 
-@dataclass(frozen=True)
-class _Pixels:
-    """Pixels smaller than a line of text. Heights are px from the baseline to the middle of what is drawn."""
-    pitch: int     # px from one column to the next
-    dots: tuple    # (text, height) of the dots that rows take by turns, from the lowest row up
-    step: int      # sixths of a line from the row of the first dot to the next one that takes it
-    cursor: tuple  # (text, px from the middle of the first column to its start, height)
-
-
-# Combining marks take no width, so they can be drawn over a blank, with nothing else. This is a solid square,
-# 8x10 px: two half rings and two arrowheads. And a solid bar, 12x8 px: a double vertical line and the one that
-# fits in it. Each mark goes twice, so their soft edges don't show
-_SQUARE = "\u031c\u031c\u0339\u0339\u0354\u0354\u0355\u0355"
-_BAR = "\u0348\u0348\u0329\u0329"
-# A cursor is one sign too: squares or bars that overlap, 5 or 8 px apart, as wide as 5 pixels
-_PIXELS = {
-    "small": _Pixels(9, ((_SQUARE, -6),), 1, ("\u2006".join([_SQUARE] * 3) + ("\u200a" + _SQUARE) * 4, 0, -6)),
-    "tiny": _Pixels(7, ((".", 3.5), ("\u2e33", 10.5), ("\u00b7", 17.5)), 2, ("\u2006".join([_BAR] * 4), 2, -7)),
-}
+# Tiny pixels: px from one column to the next, and the dots that rows take by turns, from the lowest one up, with
+# the px from the baseline to their middle. Three rows take 2 sixths of a line
+_TINY_PITCH = 7
+_TINY_DOTS = ((".", 3.5), ("\u2e33", 10.5), ("\u00b7", 17.5))
+# Their cursor is one sign: a solid bar as wide as 5 pixels, that starts 2 px to the right of the middle of the first
+# one. It is made of combining marks, which take no width and can be drawn over a blank: a double vertical line and
+# the one that fits in it, 12x8 px, 4 times 8 px apart. Each mark goes twice, so their soft edges don't show
+_TINY_CURSOR = ("\u2006".join(["\u0348\u0348\u0329\u0329"] * 4), -7)
 _LINE_MIDDLE = 6  # px from the baseline of a line up to its middle
 
 
@@ -147,7 +136,7 @@ class SignCharacterScreen:
     index_switches: list  # the same for the position
     write_button: Button | None
     cursor_switch: Switch | None
-    logic: list           # every gate but the ones above, and the Timer of the initial text, the first one
+    logic: list           # every gate but the ones above
     select: list          # one AND per position, on while index_input has it
     glyphs: dict          # code -> its AND gate in the character decoder
     cursor_gates: ndarray | None  # [row, column]: the AND gate that shows the cursor there
@@ -216,26 +205,6 @@ def _trimmed(text):
     return "\n".join(line if k == longest else line.rstrip() for k, line in enumerate(lines))
 
 
-def _turn_on_when_placed(cells, timer, rest, write, gate):
-    """Turns on some XOR gates wired to themselves once, when the lift places the blueprint, which starts with
-    every gate off, whatever state they were saved in. The first time the game loads a blueprint, its gates start
-    working one by one, in any order, so a pulse reaches only some of them: this one waits for the timer. gate(paint,
-    mode, active) makes the gates it takes: 3, and 1 more per 255 cells. `rest` are NOR gates that are on at rest:
-    the timer starts when all of them work. `write` is on when something else changes the cells: if that happens
-    first, they stay as they are."""
-    waiting = gate("888888", "nor")   # on from the start until the timer ends
-    ready = gate("888888", "and")
-    done = gate("888888", "or", True)  # on from then on, also if a world loads with the gates as they were
-    _old_connect([waiting, *rest], ready)
-    _old_connect(ready, timer)
-    _old_connect([timer, write, done], done)
-    _old_connect([timer, done], waiting)
-    for n in range(0, len(cells), 255):
-        turn_on = gate("00FF00", "and")  # for a tick: waiting turns off one after the timer turns on
-        _old_connect([timer, waiting], turn_on)
-        _old_connect(turn_on, cells[n:n + 255])
-
-
 def _position_colors(color, ncols, nrows):
     """[row][column] colors, from one color for all, one per row or one per position."""
     def single(value):  # a hex string or (r, g, b)
@@ -248,45 +217,49 @@ def _position_colors(color, ncols, nrows):
     return rows
 
 
-def _inputs(code_spots, index_spots, write_spots, cursor_spots, switches, paint=None):
-    """The parts to reach in game. *_spots: where they go. For each bit, bit 0 first, its NOR gate,
-    its OR gate and its Switch; for write, its gate and its Button, and for the cursor, its gate
-    and its Switch (None: without it). paint: color of the gates (None: that of their switches).
-    Returns (char_input, index_input, write, cursor, char_switches, index_switches, write_button,
-    cursor_switch)."""
+def _inputs(code_spots, index_spots, write_spot, cursor_spot, switches, paint=None):
+    """The parts to reach in game. *_spots: where their gates go: for each bit, bit 0 first, a NOR and an
+    OR, and one for write and another for the cursor (None: without it). switches: also make a Switch for
+    each bit and for the cursor and a Button for write, mounted on the front of their gates, on the OR one
+    of a bit. paint: color of the gates (None: that of their switches). Returns (char_input, index_input,
+    write, cursor, char_switches, index_switches, write_button, cursor_switch)."""
+    def mounted(part, gate, color):
+        """A Switch or a Button that stands on the front of a gate, instead of on top of something."""
+        return part(gate.pos + (0, -2, 0), color).rotate("south", "up")
+
     def bits_of(spots, color):
         gates, made = ndarray((len(spots), 2), dtype=object), []
-        for b, (nor_spot, or_spot, switch_spot) in enumerate(spots):
+        for b, (nor_spot, or_spot) in enumerate(spots):
             gates[b] = LogicGate(nor_spot, paint or color, "nor"), LogicGate(or_spot, paint or color, "or")
             gates[b, 0].controller.active = True  # on while the bit is off
             _old_connect(gates[b, 1], gates[b, 0])  # a gate with no inputs is off: a pin left alone is a 0
             if switches:
-                made.append(Switch(switch_spot, color))
+                made.append(mounted(Switch, gates[b, 1], color))
                 _old_connect(made[b], list(gates[b]))
         return gates, made
 
-    def single(spots, driver, color):
-        gate, made = LogicGate(spots[0], paint or color, "or"), None
+    def single(spot, driver, color):
+        gate, made = LogicGate(spot, paint or color, "or"), None
         if switches:
-            made = driver(spots[1], color)
+            made = mounted(driver, gate, color)
             _old_connect(made, gate)
         return gate, made
 
     char_input, char_switches = bits_of(code_spots, "FF0000")
     index_input, index_switches = bits_of(index_spots, "FFFF00")
-    write, write_button = single(write_spots, Button, "FFFFFF")
-    cursor, cursor_switch = single(cursor_spots, Switch, "00FFFF") if cursor_spots else (None, None)
+    write, write_button = single(write_spot, Button, "FFFFFF")
+    cursor, cursor_switch = single(cursor_spot, Switch, "00FFFF") if cursor_spot else (None, None)
     return char_input, index_input, write, cursor, char_switches, index_switches, write_button, cursor_switch
 
 
 def _panel_spots(corner, bits, cursor):
-    """_inputs' spots for a plain panel: a column for each bit of the code, one for each bit of the
-    position, one for write and one for the cursor, with gaps between them; high bits on the left.
-    From the top, NOR, OR and Switch, or the gate and its Button or Switch."""
+    """_inputs' spots for a plain panel that hangs from what is over it: a column for each bit of the code,
+    NOR over OR, one for each bit of the position, and a gate to write and another for the cursor, with
+    gaps between them; high bits on the left."""
     def column(x):
-        return [corner + (x, 0, row) for row in (2, 1, 0)]
+        return [corner + (x, 0, row) for row in (1, 0)]
     return ([column(7 - b) for b in range(8)], [column(8 + bits - b) for b in range(bits)],
-            column(10 + bits)[:2], column(13 + bits)[:2] if cursor else None)
+            column(10 + bits)[0], column(13 + bits)[0] if cursor else None)
 
 
 @lru_cache(maxsize=None)
@@ -350,9 +323,9 @@ def _lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight
     parts += [PlasticBlock((pin_x[pin], y - 1, board_z), _PIN_COLOR, (1, 1, 2)) for pin in ("BLK", "BLA")]
     parts += [PlasticBlock((pin_x[pin], y - 1, board_z + 1), _PIN_COLOR, (1, 1, 1)) for pin in alone]
     def spots(pin):
-        return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0, -1)]
-    inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1:],
-              spots("CUR")[1:] if cursor else None)
+        return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0)]
+    inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1],
+              spots("CUR")[1] if cursor else None)
 
     # Their labels, all in one sign inside the bezel's lower bar. In px, from x = 0:
     px, line = PX_BLOCKS["small"], LINE_BLOCKS["small"]
@@ -368,7 +341,7 @@ def _lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight
     return window, parts, inputs, (Pos(board_x + 3, y + 2, board_z), board_w - 6, board_h)
 
 
-def _small_lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight_color):
+def _tiny_lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight_color):
     """The same as _lcd_module, but as small as its pins allow: they are side by side, and the board has no holes. The
     text is centered on a sign at pos, or half a block over it if the window is an odd number of blocks tall. The left
     side of the bezel, 3 blocks wide, hides Small signs up to a block over or under pos."""
@@ -392,9 +365,9 @@ def _small_lcd_module(pos, bits, cursor, text_width, text_height, backlight, bac
     # The pins are the gates of the inputs, NOR over OR, on the lower edge of the board
     pin_x = {pin: middle - (len(pins) - 1) // 2 + k for k, pin in enumerate(pins)}
     def spots(pin):
-        return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0, -1)]
-    inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1:],
-              spots("CUR")[1:] if cursor else None)
+        return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0)]
+    inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1],
+              spots("CUR")[1] if cursor else None)
 
     # Their labels, right over them and a block under the bezel, which would hide them from above: all in one sign,
     # inside its left side. In px, from its center, the text starts half the width of its letters to the left
@@ -477,7 +450,7 @@ def _large_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, b
             panel_width = (14 if cursor else 11) + bits
             panel_x = round((first_x + last_x - panel_width) / 2)
             x0, x1 = min(x0, panel_x), max(x1, panel_x + panel_width)
-            panel_pos = (panel_x, pos.y + 1, z0 - 3)
+            panel_pos = (panel_x, pos.y + 1, z0 - 2)
         block = PlasticBlock((x0, pos.y, z0), backdrop, (x1 - x0, 1, z1 - z0)) if backdrop else None
         others, spots = [], _panel_spots(check_pos(panel_pos), bits, cursor)
         weld_pos = sign_pos + (1, 2 if backdrop else 1, 0)  # touching the backdrop or the signs
@@ -487,72 +460,62 @@ def _large_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, b
     return _Layout(draws, block, others, spots, weld_pos, behind, (column, row_height))
 
 
-def _small_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, kind):
-    """The _Layout of a screen with pixels smaller than a line of text (_Pixels), with a sign for each one. The signs
-    are inside the bezel, next to the window, in up to 3 spots, one over another."""
+def _tiny_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight):
+    """The _Layout of a screen with tiny pixels, with a sign for each one. The signs are inside the bezel, next to
+    the window, in 3 spots, one over another."""
     width, height = _size(ncols, nrows, cursor)
     px, sixth = PX_BLOCKS["small"], LINE_PX / 6
-    row_px = kind.step * sixth / len(kind.dots)
-    pixel = kind.pitch * px, row_px * px
-    window, others, spots, behind = _small_lcd_module(pos, bits, cursor, width * pixel[0], height * pixel[1],
-                                                      backlight, MODULE_COLORS[module][0])
+    pixel = _TINY_PITCH * px, 2 / 3 * sixth * px
+    window, others, spots, behind = _tiny_lcd_module(pos, bits, cursor, width * pixel[0], height * pixel[1],
+                                                     backlight, MODULE_COLORS[module][0])
     sign_pos = Pos(window.pos.x - 3, pos.y, pos.z)
     # The game centers a text on what it draws, so blanks before it move its middle exactly their width. There
     # are always enough of them for the text to be in the small font
-    first = round((pos.x - sign_pos.x) / px - (width - 1) / 2 * kind.pitch)  # to the middle of the first column
+    first = round((pos.x - sign_pos.x) / px - (width - 1) / 2 * _TINY_PITCH)  # to the middle of the first column
     # Rows count from the lowest one, that of the last cursors, up. `lowest` is its height over the middle of the
     # signs, in sixths of a line: the one that leaves the text closest to the middle of the window
     middle = (window.pos.z + window.bounds.z / 2 - pos.z - 1) / px
-    lowest = middle - (9 * nrows - 1 - (height - 1) / 2) * row_px - (kind.dots[0][1] - _LINE_MIDDLE)
-    lowest = kind.step * round(lowest / (kind.step * sixth))
+    lowest = middle - (9 * nrows - 1 - (height - 1) / 2) * 2 / 3 * sixth - (_TINY_DOTS[0][1] - _LINE_MIDDLE)
+    lowest = 2 * round(lowest / (2 * sixth))
 
-    def sign(row, right, drawn=None):
-        """(position, text) of a sign that draws the dot of a row, or (text, height) instead, `right` px from the
-        middle of the first column."""
-        turn, n = divmod(row, len(kind.dots))
-        text, text_height = drawn or kind.dots[n]
-        sixths = lowest + kind.step * turn + round((kind.dots[n][1] - text_height) / sixth)
-        blocks, text = _raised(sixths, _blanks(first + right) + text)
+    def sign(sixths, right, text):
+        """(position, text) of a sign that draws a text that many sixths of a line over the lowest row, `right` px
+        from the middle of the first column."""
+        blocks, text = _raised(lowest + sixths, _blanks(first + right) + text)
         return sign_pos + (0, 0, blocks), text
 
-    draws, (line, line_x, line_height) = [], kind.cursor
+    draws, (bar, bar_height) = [], _TINY_CURSOR
     for k in range(ncols * nrows):
         r, c = divmod(k, ncols)
-        under, left = 9 * (nrows - 1 - r), 6 * c * kind.pitch  # the row of its cursor, and its first column
-        draws.append([sign(under + 8 - y, left + x * kind.pitch) for stroke in strokes for x, y in _pixels(stroke)])
+        under, left = 9 * (nrows - 1 - r), 6 * c * _TINY_PITCH  # the row of its cursor, and its first column
+        draws.append([sign((under + 8 - y) // 3 * 2, left + x * _TINY_PITCH, _TINY_DOTS[(8 - y) % 3][0])
+                      for stroke in strokes for x, y in _pixels(stroke)])
         if cursor:
-            draws[k].append(sign(under, left + line_x, (line, line_height)))
+            draws[k].append(sign(under // 3 * 2 + round((_TINY_DOTS[0][1] - bar_height) / sixth), left + 2, bar))
     weld_pos = Pos(window.pos.x - 2, pos.y, pos.z)  # in the core of the bezel
     return _Layout(draws, window, others, spots, weld_pos, behind, pixel)
 
 
 def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequence = (0, 0, 0), *,
-                          text: str | Sequence[str] = "", text_delay: float = 3,
                           color: str | Sequence | None = None, pixels: str = "large", module: str | None = "blue",
                           backlight: type[BaseBoundablePart] = PlasticBlock,
                           charset: str | None = None, cursor: bool = True, doglitchweld: bool = True,
                           switches: bool = True, dot: str | None = None, pitch: str = FIGURE_SPACE * 2,
                           backdrop: str | None = "222222", logic_pos: Pos | Sequence | None = None,
                           panel_pos: Pos | Sequence | None = None) -> SignCharacterScreen:
-    """A screen of ncols x nrows characters of 5x8 pixels, with a blank pixel between them.
+    """A screen of ncols x nrows characters of 5x8 pixels, with a blank pixel between them. It starts blank.
 
     pos: the text is centered on a Small sign at pos (the signs themselves are moved left by
         whole blocks). It faces the same way as a sign placed there.
-    text: what it shows when placed, one string per row (or rows separated by "\\n"). The lift places
-        blueprints with every gate off, so it takes some parts to turn it on: a Timer, 3 gates and
-        1 more per 255 strokes.
-    text_delay: seconds from then until the text shows, under 60. The first time the game loads a
-        blueprint, its gates start working one by one: raise it if some pixels of the text are
-        missing then. If something is written before, the text doesn't show.
     color: the color of the letters, "FF0000" or (255, 0, 0): one for all, a list with one per
         row, or a list per row with one per position. It takes no extra parts, but stays with
         the position whatever is written there. It is the paint color of the signs; their
         default, "DF7F01", shows cyan letters (the paint gun's orange is "DF7F00"). None: the
         module's, or cyan without one.
-    pixels: their size: "large", 0.48 x 0.6 blocks, "small", 0.08 x 0.1, or "tiny", 0.063 x 0.067
-        and round. A 16x2 module is 67x32, 17x10 or 17x9 blocks. Small and tiny ones need a
-        module, whose window can be half a block higher than a sign at pos, and take a sign for
-        each pixel that some character of the charset uses.
+    pixels: their size: "large", 0.48 x 0.6 blocks, or "tiny", 0.063 x 0.067 and round. A 16x2
+        module is 67x32 or 17x9 blocks. Tiny ones need a module, whose window can be half a block
+        higher than a sign at pos, and take a sign for each pixel that some character of the
+        charset uses.
     module: dress it as an LCD 1602A module with a "blue" backlight (white letters) or a "green"
         one (black letters). Its pins are the gates to write with, D7-D0 for the code, E for
         write, CUR for the cursor and A4-A0 for the position. None: a plain block behind the text.
@@ -560,7 +523,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         game, none of the others lights the window up at night.
     charset: the characters it can show, e.g. "0123456789"; None for all. A blank always can.
         The fewer characters, the fewer parts: signs per position are 40 with all of them, 35
-        with ASCII, 27 with A-Z and 0-9, 10 with digits (35 in both with small or tiny pixels).
+        with ASCII, 27 with A-Z and 0-9, 10 with digits (35 in both with tiny pixels).
     cursor: have one more input that shows a cursor while it's on, a line right under the
         character at the position on index_input. It takes a sign and a gate per position. To
         make it blink, turn the input on and off.
@@ -568,8 +531,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         behind the screen, one gate per block. The gates of the inputs (char_input, index_input,
         write and cursor) are apart either way, one per block.
     switches: also make a Switch for each bit of the code and of the position and for the cursor,
-        and a Button for write, each under its gates and wired to them. Leave them off to wire
-        your own circuit to the gates.
+        and a Button for write, each on the front of its gate (the lower one, of two) and wired.
+        Leave them off to wire your own circuit to the gates.
     dot, pitch: what draws a large pixel, and the blanks from one column to the next. By default, a
         solid rectangle (sign_grid.SOLID_DOT or GRID_DOT) every two figure spaces (54 px of the
         font), which make pixels a bit taller than wide, like on a real 1602 LCD; a row of pixels
@@ -580,14 +543,12 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         the panel isn't attached to the signs).
     logic_pos: where the glitch-welded logic goes, or its lowest corner if it spreads (default:
         inside the bezel, or right behind the rest).
-    panel_pos: without a module, where the gates to write with go: the position of the Switch of
-        the code's high bit, the lower left part of their panel (default: right below the
+    panel_pos: without a module, where the gates to write with go: the position of the lower gate
+        of the code's high bit, at the lower left of their panel (default: right below the
         backdrop, centered).
     """
     pos = check_pos(pos)
     count = ncols * nrows
-    if not 0 <= text_delay < 60:
-        raise ValueError(f"text_delay goes from 0 to under 60 seconds, got {text_delay!r}")
     if count > 253:  # a shared gate connects to every position and to 2 more
         raise ValueError(f"{count} characters: a gate takes 255 connections, so at most 253 fit")
     if not pitch or set(pitch) - set(_BLANK_PX):
@@ -596,11 +557,10 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         raise ValueError(f"module must be one of {', '.join(MODULE_COLORS)} or None, got {module!r}")
     if module and panel_pos is not None:
         raise ValueError("panel_pos is for screens without a module: the gates to write with are its pins")
-    if pixels != "large":
-        if pixels not in _PIXELS:
-            raise ValueError(f"pixels must be large, {' or '.join(_PIXELS)}, got {pixels!r}")
-        if module is None or dot is not None or pitch != FIGURE_SPACE * 2:
-            raise ValueError(f"{pixels} pixels need a module, and dot and pitch are for the large ones")
+    if pixels not in ("large", "tiny"):
+        raise ValueError(f"pixels must be large or tiny, got {pixels!r}")
+    if pixels == "tiny" and (module is None or dot is not None or pitch != FIGURE_SPACE * 2):
+        raise ValueError("tiny pixels need a module, and dot and pitch are for the large ones")
     colors = _position_colors(color or (MODULE_COLORS[module][1] if module else "DF7F01"), ncols, nrows)
 
     codes = sorted(LCD_GLYPHS) if charset is None else sorted({ord(c) for c in charset} & set(LCD_GLYPHS))
@@ -610,19 +570,13 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     on_grid = pixels == "large" and is_grid_text(side_by_side) and not any(c.isspace() for c in side_by_side) \
         and set(pitch) == {FIGURE_SPACE} and grid_cells(side_by_side) <= len(pitch)
     strokes = character_strokes("".join(map(chr, codes)), single_pixels=not on_grid)
-    lines = text.split("\n") if isinstance(text, str) else list(text)
-    shown = [[(lines[r][c] if r < len(lines) and c < len(lines[r]) else " ") for c in range(ncols)]
-             for r in range(nrows)]
-    missing = {c for row in shown for c in row if ord(c) in LCD_GLYPHS and ord(c) not in codes}
-    if missing:
-        raise ValueError(f"text has characters outside the charset: {sorted(missing)}")
 
     bits = get_bits_required(count)
     if pixels == "large":
         layout = _large_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, backdrop, panel_pos, dot,
                                pitch, on_grid)
     else:
-        layout = _small_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, _PIXELS[pixels])
+        layout = _tiny_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight)
     char_input, index_input, write, cursor_pin, char_switches, index_switches, write_button, cursor_switch = \
         _inputs(*layout.spots, switches, paint=_PIN_COLOR if module else None)
     origin, box_width, box_height = layout.behind
@@ -631,19 +585,14 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     elif doglitchweld:
         origin = layout.weld_pos
 
-    # The logic goes all in one block, or one part per block of the box, by rows from its lowest corner. The
-    # Timer of the initial text, if there is any, is the first one and 2 blocks tall
-    starts = any(_glyph_mask(ord(char)) for row in shown for char in row)
-    places = repeat(origin) if doglitchweld else (
-        origin + (x, layer, z) for layer in count_from() for z in range(box_height) for x in range(box_width)
-        if not (starts and (x, layer, z) == (0, 0, 1)))
     logic = []
-    if starts:
-        logic.append(Timer(next(places), "00FF00", divmod(int(text_delay * 40), 40)))
 
     def gate(paint, mode, active=False):
-        """A gate of the logic. One that is on at rest has to start on (active)."""
-        made = LogicGate(next(places), paint, mode)
+        """A gate of the logic, in the same block as the rest or in the next one of the box, which is
+        filled by rows from its lowest corner. One that is on at rest has to start on (active)."""
+        n = 0 if doglitchweld else len(logic)
+        layer, n = divmod(n, box_width * box_height)
+        made = LogicGate(origin + (n % box_width, layer, n // box_width), paint, mode)
         made.controller.active = active
         logic.append(made)
         return made
@@ -663,12 +612,10 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
     _old_connect(delays[1], [delays[2], hold])
     _old_connect(delays[2], [late_glyphs, late_toggles])
     _old_connect(late_toggles, hold)
-    rest = [write_off, hold]
     odd = len(strokes) % 2 == 1
     if odd:  # the last stroke is turned off once, 1 tick later, as its loop is 1 tick longer
         hold_last = gate("FF0000", "nor", True)
         _old_connect([delays[0], late_toggles], hold_last)
-        rest.append(hold_last)
 
     picks = [gate("0000FF", "nor") for _ in strokes]
     _old_connect(hold, picks[:-1] if odd else picks)
@@ -697,19 +644,17 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
         _old_connect(index_input[ones, 1], chosen)
         _old_connect([chosen, late_toggles], toggle)
         select.append(chosen)
-        made = [SmallDigitalSign(spot, colors[r][c], sign_text) for spot, sign_text in layout.draws[k]]
-        mask, offs = _glyph_mask(ord(shown[r][c])), []
-        for n, stroke in enumerate(strokes):
-            lit = stroke & mask == stroke
-            cell = gate("0000FF", "xor", lit)
+        made, offs = [SmallDigitalSign(spot, colors[r][c], text) for spot, text in layout.draws[k]], []
+        for sign in made:
+            sign.controller.active = False  # nothing shows until its gate turns on
+        for n in range(len(strokes)):
+            cell = gate("0000FF", "xor")
             turn_off = gate("000000", "and")
-            shows = made[n]
-            shows.controller.active = lit
-            _old_connect(cell, [cell, shows])
+            _old_connect(cell, [cell, made[n]])
             _old_connect([chosen, picks[n]], turn_off)
             _old_connect(toggle, cell)
             offs.append(turn_off)
-            signs[r, c, n], cells[r, c, n] = shows, cell
+            signs[r, c, n], cells[r, c, n] = made[n], cell
         for n, turn_off in enumerate(offs):
             if odd and n == len(offs) - 1:
                 back = gate("000000", "or")
@@ -724,8 +669,6 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             cursor_signs[r, c] = made[len(strokes):]
             _old_connect([chosen, cursor_pin], cursor_gates[r, c])
             _old_connect(cursor_gates[r, c], list(cursor_signs[r, c]))
-    if starts:
-        _turn_on_when_placed([cell for cell in cells.flat if cell.controller.active], logic[0], rest, write, gate)
     bp.add([list(signs.flat), list(cursor_signs.flat) if cursor else [], logic, list(char_input.flat),
             list(index_input.flat), write, char_switches, index_switches, layout.others]
            + [part for part in (cursor_pin, write_button, cursor_switch, layout.window) if part])

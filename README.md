@@ -161,25 +161,23 @@ The game centers a text on its widest line but measures it *without its blanks*,
 #### Character screen of Digital Signs
 `sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) as solid rectangles placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.
 ```python
-screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 18),
-                                  text=["Hola mundo!", "LCD 1602"], module="blue")
+screen = sm.sign_character_screen(bp, ncols=16, nrows=2, pos=(0, 0, 5), module="blue", pixels="tiny")
 # To write from your own circuit: connect each bit to the second gate of its pair (the lower one in game)
 sm.connect(code_bit_0, screen.char_input[0, 1])    # the character's code: 8 bits, bit 0 first
 sm.connect(index_bit_0, screen.index_input[0, 1])  # its position: 0 = top left, row by row
 sm.connect(write_signal, screen.write)             # a rising edge writes it
 sm.connect(cursor_signal, screen.cursor)           # shows a cursor at that position while it's on
 ```
-`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 19 parts. The pins are the gates of the inputs, labeled D7-D0 (code), E (write), CUR (cursor) and A4-A0 (position), with a switch under each one and a button under E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks, or every 6 if they change 1 tick after `write` turns on.
+`module` picks the look: `"blue"` (white letters, the default), `"green"` (black letters) or `None` (a plain block behind the text). The board, bezel, mounting holes and pins take 19 parts, or 7 with tiny pixels, which go without the holes. The pins are the gates of the inputs, labeled D7-D0 (code), E (write), CUR (cursor) and A4-A0 (position), with a switch on the front of each one, on its lower gate, and a button on that of E; `switches=False` leaves those out, not the gates, for you to connect your own circuit (a bit with nothing connected is a 0). The screen starts blank; the first time the game loads a blueprint, its gates don't start working all at once, so wait a few seconds before writing. Keep the code and the position for 7 ticks from `write`; it takes a write every 7 ticks, or every 6 if they change 1 tick after `write` turns on.
 
 `pixels` sets their size, and with it the size of the screen, with the same number of signs and gates for all the characters or for ASCII:
 
 | pixels | size of each one | 16x2 module | what draws it |
 |---|---|---|---|
 | `"large"` (default) | 0.48 x 0.6 blocks | 67x32 | a solid rectangle; a row of pixels is a line of text |
-| `"small"` | 0.08 x 0.1 blocks | 17x10 | a solid square of combining marks, 6 rows of pixels per line |
 | `"tiny"` | 0.063 x 0.067 blocks | 17x9 | the round dot of `.`, `⸳` (U+2E33) or `·`, the same one at three heights; 9 rows per line, so a character takes a line |
 
-Rows get closer than lines with signs at three heights, a block apart, and an empty line above or below the dot, which moves it half a line. Small and tiny pixels need a `module` and a sign each, so a short `charset` doesn't save as much: A-Z and 0-9, or just digits, take as many as ASCII.
+Rows get closer than lines with signs at three heights, a block apart, and an empty line above or below the dot, which moves it half a line. Tiny pixels need a `module` and a sign each, so a short `charset` doesn't save as much: A-Z and 0-9, or just digits, take as many as ASCII.
 
 The cursor is a line right under the character at the position on `index_input`, whether it's being written or not. It shows while `cursor` is on, so a clock makes it blink. It goes on the blank row between lines of text, because in this font the letters stand on the last of their 8 rows (the first one is for accents), so it never covers a character. It takes a sign and a gate per position; `cursor=False` leaves it out.
 
@@ -187,7 +185,6 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
 - `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a large pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
-- `text` is what it shows when placed. The lift places blueprints with every gate off, so the screen turns it on by itself, with a Timer, 3 gates and 1 more per 255 strokes that are on. It shows after `text_delay` seconds, 3 by default: the first time the game loads a blueprint, its gates start working one by one, in any order, and the pulse that turns the text on has to reach all of them. Raise it if some pixels are missing then. If something is written before, the text doesn't show.
 - `charset` limits the characters it can show, to use fewer parts. For 16x2 characters with large pixels, with the cursor (32 of the signs and 33 of the gates):
 
 | charset | signs per character | signs | gates |
@@ -197,7 +194,7 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 | A-Z and 0-9 | 27 + 1 | 896 | 1956 |
 | digits | 10 + 1 | 352 | 792 |
 
-Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen to try in game (`--pixels small tiny` for one of each size, and `--help` for the rest of its options).
+Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen with tiny pixels to try in game (`--pixels large` for large ones, and `--help` for the rest of its options).
 
 #### Industrial Components
 ```python
