@@ -177,6 +177,7 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
 - `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
+- `text` is what it shows when placed. The lift places blueprints with every gate off, so turning it on takes 1 gate, and 1 more per 255 strokes that are on.
 - `charset` limits the characters it can show, to use fewer parts. For 16x2 characters, with the cursor (32 of the signs and 33 of the gates):
 
 | charset | signs per character | signs | gates |

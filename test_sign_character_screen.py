@@ -343,10 +343,13 @@ def test_colors():
 def test_initial_text():
     text = ["Hi!", "\u00e9\u00b0"]
     bp, screen, *_ = build(4, 2, text)
-    shown = [line.ljust(4) for line in text]
-    sim = LogicSimulator(bp)
-    sim.run(until=20)
-    check(wrong_pixels(sim, screen, shown) == 0, "the text it starts with")
+    shown, lit = [line.ljust(4) for line in text], [cell for cell in screen.cells.flat if cell.controller.active]
+    # The lift places it with every gate off and a loaded world with the gates as they were
+    for placed, changes in ((True, [(2, True)] * len(lit)), (False, [])):
+        sim = LogicSimulator(bp, placed=placed)
+        history = sim.run(until=20, watch=list(screen.cells.flat))
+        check(wrong_pixels(sim, screen, shown) == 0, f"placed={placed}: the text it starts with")
+        check([change for seen in history.values() for change in seen] == changes, f"placed={placed}: each stroke turns on once")
     check(all(s.controller.active == c.controller.active for s, c in zip(screen.signs.flat, screen.cells.flat)),
           "each sign starts as its cell")
 
@@ -365,7 +368,7 @@ def random_writes(charset, period=7, late=0, **options):
     rng = random.Random(7)
     bp, screen, chars, index, write, cursor = build(4, 2, ["12", "34"], charset, **options)
     shown = [list("12  "), list("34  ")]
-    sim = LogicSimulator(bp)
+    sim = LogicSimulator(bp, placed=True)
     sim.set_input(cursor, True, 0)
     t = 5
     codes = (sorted(LCD_GLYPHS) if charset is None else list(map(ord, charset))) + [32, 0]
@@ -410,7 +413,7 @@ def test_cursor():
                                   (2, 2, {"dot": "#"}), (1, 1, {})):
         label = f"{ncols}x{nrows} {options}"
         bp, screen, _, index, _, cursor = build(ncols, nrows, "8" * ncols, "0123456789", **options)
-        sim, count = LogicSimulator(bp), ncols * nrows
+        sim, count = LogicSimulator(bp, placed=True), ncols * nrows
         gates, cells = list(screen.cursor_gates.flat), [c.controller.id for c in screen.cells.flat]
         sim.run(until=9)
         check(not cursor_at(sim, screen), f"{label}: no cursor until its input is on")
