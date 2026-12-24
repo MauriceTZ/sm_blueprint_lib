@@ -6,7 +6,7 @@ from collections import Counter
 from numpy import ndenumerate
 
 from src.sm_blueprint_lib import *
-from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_PX, _LETTER_PX, _blanks
+from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_PX, _LETTER_PX, _blanks, _raised
 from builtins import id  # the library's * import hides it with a module
 
 FAILED = []
@@ -14,6 +14,12 @@ FAILED = []
 GAME_PX = {**_BLANK_PX, **_LETTER_PX, **dict.fromkeys("0123456789", 27), "l": 13, "J": 14, "\u2018": 9, "\u2044": 6, "\u00b6": 31,
            **dict.fromkeys("\u0305\u0312\u031b\u0321\u032f\u0330\u0334\u0335\u0337\u0338\u033b\u033c\u033f\u0346\u034b\u034c\u035a"
                            "\u0369\u036b", 0), "\u0322": 10}
+# What draws small and tiny pixels and their cursors: the width of each character and the box (left, right, bottom, top)
+# of its drawing, in px from its start and its baseline. From the font: of these, "." and "\u00b7" have been seen in game
+SMALL_INK = {".": (13, 3, 10, 0, 7), "\u2e33": (13, 3, 10, 7, 14), "\u00b7": (13, 3, 10, 14, 21), "\u031c": (0, -3, 3, -11, -1),
+             "\u0339": (0, -3, 3, -11, -1), "\u0354": (0, -5, 4, -11, -2), "\u0355": (0, -5, 4, -11, -2),
+             "\u0348": (0, -6, 6, -11, -3), "\u0329": (0, -3, 3, -11, -3)}
+SMALL_PITCH = {"small": (9, 67 / 6), "tiny": (7, 67 / 9)}  # px from a pixel to the next one
 # (character code, pixel 5 * y + x) pairs for test_minimum
 PAIRS_ALL = [
     (33, 17), (34, 16), (39, 7), (40, 26), (45, 24), (46, 31), (47, 22), (61, 28), (62, 36), (76, 10),
@@ -322,6 +328,136 @@ def test_module():
         check(top + 0.5 < z < top + 2, f"{label}: labels {z - top:.2f} blocks over the pins")
 
 
+def small_box(sign):
+    """(left, right, bottom, top) of what a sign with small pixels draws, in px from the corner of the blueprint. The game
+    centers the lines on the sign, and the start of each one is to the left of it by half of what it draws, without its blanks."""
+    lines, px = sign.text.split("\n"), PX_BLOCKS["small"]
+    [(row, line)] = [(n, line) for n, line in enumerate(lines) if line.strip()]
+    at = (sign.pos.x + 1.5) / px - sum(SMALL_INK[c][0] for c in line if not c.isspace()) / 2
+    base = (sign.pos.z + 1) / px + ((len(lines) - 1) / 2 - row) * LINE_PX - 6  # the middle of a line is 6 px over its baseline
+    boxes = []
+    for c in line:
+        width, *box = SMALL_INK[c] if c in SMALL_INK else (GAME_PX[c],)
+        if box:
+            boxes.append((at + box[0], at + box[1], base + box[2], base + box[3]))
+        at += width
+    left, right, bottom, top = zip(*boxes)
+    return min(left), max(right), min(bottom), max(top)
+
+
+def test_small_pixels():
+    """With the game's centering rule, small pixels make an even grid in the middle of the window, and nothing overlaps."""
+    for sixths in range(-60, 61):
+        blocks, text = _raised(sixths, ".")
+        halves = len(text) - text.index(".") - 1 - text.index(".")
+        check(abs(blocks) <= 1 and 10 * blocks + 3 * halves == sixths and text.strip() == ".", f"{sixths} sixths of a line: {blocks} blocks, {text!r}")
+    check(abs(3 - 5 * LINE_BLOCKS["small"]) < 0.005, "3 blocks are as tall as 5 lines")
+    px = PX_BLOCKS["small"]
+    for pixels, (across, down) in SMALL_PITCH.items():
+        for ncols, nrows, options in ((16, 2, {}), (16, 2, {"cursor": False}), (3, 1, {"charset": "AB"}), (1, 1, {}), (5, 3, {"module": "green"}), (20, 4, {})):
+            label = f"{pixels} {ncols}x{nrows} {options}"
+            _, screen, *_ = build(ncols, nrows, pixels=pixels, **options)
+            window, spots, origins, rows, small = screen.backdrop, set(), set(), {}, True
+            signs = [*screen.signs.flat, *(screen.cursor_signs.flat if screen.cursor else [])]
+            for (r, c, n), sign in ndenumerate(screen.signs):
+                [(x, y)] = screen.strokes[n]
+                left, right, bottom, top = small_box(sign)
+                origins.add((round((left + right) / 2 - (6 * c + x) * across, 3), round(right - left)))
+                rows.setdefault(9 * r + y, set()).add((round(bottom, 3), round(top, 3)))
+            for sign in signs:
+                spots.add((sign.pos.x - window.pos.x, sign.pos.y, sign.pos.z - 10))
+                small &= max(sum(GAME_PX[c] for c in line if c.isspace()) for line in sign.text.split("\n")) > 186
+            check(small and spots <= {(-3, 0, up) for up in (-1, 0, 1)}, f"{label}: all in the small font, next to the window: {spots}")
+            [(first, width)] = origins if len(origins) == 1 else [(0, 99)]
+            check(width <= across, f"{label}: even columns, with dots {width} px wide")
+            check(all(len(found) == 1 for found in rows.values()), f"{label}: the dots of a row at the same height")
+            rows = {y: next(iter(found)) for y, found in rows.items()}
+            tops = [(bottom + top) / 2 + y * down for y, (bottom, top) in rows.items()]
+            check(max(tops) - min(tops) < (0.1 if pixels == "small" else 1), f"{label}: rows up to {max(tops) - min(tops):.2f} px off")
+            check(all(rows[y][0] >= rows[y + 1][1] - 0.01 for y in rows if y + 1 in rows), f"{label}: a row over the next one")
+            # In the middle of the window, or as near as rows can be, and with a margin
+            wide, tall = screen.size
+            check(screen.size == (6 * ncols - 1, 9 * nrows - (not screen.cursor)), f"{label}: {screen.size} pixels")
+            check(max(abs(found - want * px) for found, want in zip(screen.pixel_blocks, (across, down))) < 1e-9, f"{label}: pixels of {screen.pixel_blocks} blocks")
+            off = (first + (wide - 1) / 2 * across) * px - window.pos.x - window.bounds.x / 2
+            check(abs(off) <= px and window.bounds.x - wide * across * px > 1, f"{label}: {off:.2f} blocks off to the side")
+            up = ((max(tops) + min(tops)) / 2 - (tall - 1) / 2 * down) * px - window.pos.z - window.bounds.z / 2
+            check(abs(up) < 0.11 and window.bounds.z - tall * down * px - 2 * abs(up) > 0.4, f"{label}: {up:.2f} blocks off from the middle")
+            for (r, c, _), sign in ndenumerate(screen.cursor_signs) if screen.cursor else []:
+                left, right, bottom, top = small_box(sign)
+                start = first + 6 * c * across - width / 2
+                check(abs(left - start) <= 1 and abs(right - start - 4 * across - width) <= 1.5, f"{label}: a cursor from {left - start:.1f} to {right - start:.1f} px")
+                check(abs((bottom + top) / 2 + (9 * r + 8) * down - sum(tops) / len(tops)) < 1.5, f"{label}: a cursor off its row")
+    for charset, signs in ((None, 40), ("".join(map(chr, range(33, 127))), 35), ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 35), ("0123456789", 35), ("-", 5)):
+        found = build(2, 1, charset=charset, pixels="small")[1].signs.shape[2]
+        check(found == signs, f"{charset}: {found} signs per position with small pixels")
+    for wrong in ({"pixels": "big"}, {"pixels": "small", "module": None}, {"pixels": "tiny", "dot": "8"}, {"pixels": "small", "pitch": FIGURE_SPACE}):
+        try:
+            sign_character_screen(Blueprint(), 2, 1, **wrong)
+            check(False, f"{wrong} was accepted")
+        except ValueError:
+            pass
+
+
+def test_small_module():
+    for ncols, nrows, charset in ((16, 2, None), (1, 1, None), (2, 1, "01"), (20, 4, "0123456789"), (40, 2, "01")):
+        for options in ({"pixels": "small"}, {"pixels": "tiny"}, {"pixels": "small", "module": "green", "switches": False, "cursor": False},
+                        {"pixels": "tiny", "doglitchweld": False}):
+            label = f"{ncols}x{nrows} {charset or 'all'} {options}"
+            bp = Blueprint()
+            screen = sign_character_screen(bp, ncols, nrows, (3, 5, 20), charset=charset, **options)
+            parts, weld = bp.bodies[0].childs, options.get("doglitchweld", True)
+            spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
+            check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
+            # The signs share blocks between them, inside the left side of the bezel, and so does the glitch-welded logic,
+            # inside the board and with something in front
+            [tags] = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
+            signs = [tags, *screen.signs.flat, *(screen.cursor_signs.flat if screen.cursor else [])]
+            blocks = [p for p in [screen.backdrop, *screen.module] if isinstance(p, PlasticBlock)]
+            solid, bezel = (set().union(*(cells_of(p) for p in some)) for some in (blocks, [p for p in blocks[1:] if p.pos.y == 4]))
+            check(all(cells_of(p) <= bezel for p in signs), f"{label}: a sign outside the bezel")
+            hidden = {(x, y + side, z) for x, y, z in cells_of(screen.logic[0]) for side in (-1, 0, 1)}
+            check(not weld or hidden <= solid, f"{label}: the logic shows")
+            piled = {id(p) for p in signs + (screen.logic if weld else [])}
+            filled = Counter(cell for p in parts if id(p) not in piled for cell in cells_of(p))
+            check(max(filled.values()) == 1, f"{label}: parts overlap")
+            # Every input gate, switch and button with nothing in front (towards -y), and the window
+            under = [*screen.char_switches, *screen.index_switches] + [p for p in (screen.write_button, screen.cursor_switch) if p]
+            reach = [*screen.char_input.flat, *screen.index_input.flat, screen.write, *under] + ([screen.cursor] if screen.cursor else [])
+            covered = [p for p in [*reach, screen.backdrop] for x, y, z in cells_of(p) if any((x, j, z) in filled for j in range(y - 9, y))]
+            check(not covered and not {id(p) for p in reach} & piled, f"{label}: {len(covered)} parts covered")
+            [board] = [p for p in blocks if p.pos.y == 5]
+            behind = {(x, z) for x, _, z in cells_of(board)}
+            over = [p for p in parts if id(p) not in {id(q) for q in under} and not {(x, z) for x, _, z in cells_of(p)} <= behind]
+            check(not over, f"{label}: {len(over)} parts stick out from the board")
+            if (ncols, nrows) == (16, 2):
+                check((board.bounds.x, board.bounds.z) == (17, {"small": 9, "tiny": 8}[options["pixels"]]), f"{label}: a board of {board.bounds}")
+            bits = [*zip(screen.char_input, screen.char_switches), *zip(screen.index_input, screen.index_switches)]
+            check(all((n.pos.x, n.pos.z - 1) == (o.pos.x, o.pos.z) == (s.pos.x, s.pos.z + 1) for (n, o), s in bits), f"{label}: each switch under its gates")
+            code, index = ([o.pos.x for _, o in gates[::-1]] for gates in (screen.char_input, screen.index_input))
+            order = code + [screen.write.pos.x] + ([screen.cursor.pos.x] if screen.cursor else []) + index
+            check(order == list(range(order[0], order[0] + len(order))), f"{label}: the pins side by side, high bits on the left")
+            seen, todo = set(), [next(iter(filled))]  # all in one piece
+            while todo:
+                x, y, z = cell = todo.pop()
+                if cell in filled and cell not in seen:
+                    seen.add(cell)
+                    todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
+            check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+            # Each label over its pin, between it and the bezel
+            px, (*empty, names) = PX_BLOCKS["small"], tags.text.split("\n")
+            pins = {f"D{b}": o.pos.x for b, (_, o) in enumerate(screen.char_input)} | {"E": screen.write.pos.x} \
+                | {f"A{b}": o.pos.x for b, (_, o) in enumerate(screen.index_input)} | ({"CUR": screen.cursor.pos.x} if screen.cursor else {})
+            at, found = tags.pos.x + 1.5 - width_px("".join(names.split())) / 2 * px, {}
+            for word in re.findall(r"\s+|\S+", names):
+                if not word.isspace():
+                    found[word] = at + width_px(word) / 2 * px
+                at += width_px(word) * px
+            check(set(found) == set(pins) and max(abs(found[pin] - x - 0.5) for pin, x in pins.items()) < 0.02, f"{label}: labels {found}")
+            z = tags.pos.z + 1.1 - len(empty) / 2 * LINE_BLOCKS["small"] - screen.char_input[0, 0].pos.z - 1  # capitals are a bit high
+            check(0.35 < z < 0.65, f"{label}: labels {z:.2f} blocks over the pins")
+
+
 def test_colors():
     red, green, blue = "FF0000", "00FF00", "0000FF"
     for module, want in (("blue", "FFFFFF"), ("green", "000000"), (None, "DF7F01")):
@@ -360,6 +496,8 @@ def test_writes():
         random_writes(charset, switches=False)
         random_writes(charset, period=6, late=1)  # as fast as it goes: code and index change 1 tick after write
     random_writes("0123456789", module=None, doglitchweld=False)
+    random_writes(None, pixels="small")
+    random_writes("0123456789", pixels="tiny", doglitchweld=False)
     random_writes("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", switches=False, code_bits=7)  # nothing wired to D7
 
 
@@ -410,7 +548,7 @@ def one_write(switches):
 def test_cursor():
     """It shows at the position on index_input while its input is on, and the characters don't change."""
     for ncols, nrows, options in ((16, 2, {}), (5, 1, {"switches": False}), (3, 2, {"module": None, "doglitchweld": False}),
-                                  (2, 2, {"dot": "#"}), (1, 1, {})):
+                                  (2, 2, {"dot": "#"}), (1, 1, {}), (4, 2, {"pixels": "small"}), (3, 1, {"pixels": "tiny"})):
         label = f"{ncols}x{nrows} {options}"
         bp, screen, _, index, _, cursor = build(ncols, nrows, "8" * ncols, "0123456789", **options)
         sim, count = LogicSimulator(bp, placed=True), ncols * nrows
@@ -438,7 +576,7 @@ def test_cursor():
 
 
 if __name__ == "__main__":
-    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_colors, test_initial_text, test_writes, test_timing, test_cursor):
+    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_small_pixels, test_small_module, test_colors, test_initial_text, test_writes, test_timing, test_cursor):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")
