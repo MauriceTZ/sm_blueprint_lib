@@ -9,6 +9,10 @@ The blueprints are saved into Scrap Mechanic's blueprint folder (found through S
 overwritten. If the folder can't be found, they are written to json files instead. Pictures need Pillow, and videos
 PyAV too: pip install pillow av
 
+How large a video can be: the game sends a blueprint in one packet to place it, and drops it if it takes more than 512 KB.
+The lift stays empty, and only the console of the game started with -dev says why: "Sending packet is too large". This
+prints about how much each blueprint takes, and what to change if it is too much.
+
 Each TV has a Switch under its left side: on plays in a loop, off stops at the end of the loop (wait for it to stop
 before turning it on again). The first time the game loads a blueprint, its gates don't start working all at once:
 wait a few seconds before turning it on.
@@ -22,12 +26,12 @@ wait a few seconds before turning it on.
     5. A ball drawn like 3, thin lines, and the ball drawn like 4. The lines should be whole: a row or a column of
        pixels out of place would show there.
 
-"Sign video test": a ball with a light that turns around it, 24 frames of 4 ticks, twice: on the left with white text
-only, 6 signs per frame, and on the right with white and gray, 12 per frame.
+"Sign video test": a ball that goes from side to side in front of a background with lines, 40 frames of 3 ticks. The
+background doesn't change, so its signs are the same for all of the frames, but where the ball goes by.
 
 What to look at in both: the picture should be in the middle of the black screen, right on its surface, and the bodies
-of the signs, which are inside the left side of the bezel, shouldn't show. In videos, also if the game slows down: each
-frame has thousands of characters, up to 5 per pixel, so --cols is what matters most.
+of the signs, which are inside the left side of the bezel, shouldn't show. In the video, the background should stay
+still, without holes or flickers around the ball. In your own ones, also if the game slows down.
 
 Seen in game, in the test card:
 - The game has all the marks of the fills, and none of them takes width: every pixel is in its place, within a tenth of
@@ -40,15 +44,14 @@ import argparse
 import math
 import re
 import sys
-from collections import Counter
 
-from numpy import arange, array, clip, hypot, linspace, sqrt, tile, zeros
+from numpy import arange, array, clip, hypot, linspace, mgrid, sqrt, tile, zeros
 
 from src.sm_blueprint_lib import *
-from src.sm_blueprint_lib.sign_pixels import _EYE, _paint
+from src.sm_blueprint_lib.sign_pixels import _EYE, _STEADY, _paint
 from builtins import id  # the library has a module with that name
 
-TONES = ["FFFFFF", "606060"]  # white, and a dark gray for the shadows
+PACKET = 512 * 1024  # bytes: the most that the game sends at once, the limit that it prints
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +66,7 @@ EXAMPLES = """\
 examples:
   python demo_sign_video.py
   python demo_sign_video.py clip.mp4 --cols 96 --seconds 5
-  python demo_sign_video.py cat.gif --gray 2
+  python demo_sign_video.py clip.mp4 --cols 128 --ticks 4 --steady 0.06
   python demo_sign_video.py cat.gif --colors 4
   python demo_sign_video.py drawing.gif --no-dither"""
 
@@ -76,9 +79,9 @@ def command_line():
                         help="width of the picture in pixels; 64 are 7 blocks (default: %(default)s)")
     parser.add_argument("--rows", type=int, metavar="N",
                         help="its height (default: the one that keeps its proportions)")
-    parser.add_argument("--gray", type=int, choices=[1, 2], default=1,
-                        help="colors of the text for gray pictures: 1, white, or 2, with a dark gray for the shadows, "
-                             "which takes twice as many signs (default: %(default)s)")
+    parser.add_argument("--gray", type=int, choices=[1, 2], default=2,
+                        help="colors of the text for gray pictures: 2, white and a dark gray for the shadows, or 1, only "
+                             "white, which takes 60%% of the text (default: %(default)s)")
     parser.add_argument("--colors", type=text_colors, metavar="N",
                         help="a color picture with N colors, picked from it, or with these ones: FF0000,00FF00,0000FF. "
                              "Each one takes 6 signs per frame")
@@ -91,6 +94,9 @@ def command_line():
                              "(default: %(default)s, as bright as it is)")
     parser.add_argument("--black", type=float, default=0.1, metavar="V",
                         help="how dark counts as black, which is left blank, from 0 to 1 (default: %(default)s)")
+    parser.add_argument("--steady", type=float, default=_STEADY, metavar="V",
+                        help="how much a part of the picture can change without being drawn again, from 0 to 1: more makes "
+                             "the blueprint smaller, but what moves a little may stick (default: %(default)s)")
     parser.add_argument("--no-dither", action="store_false", dest="dither",
                         help="use the nearest fill for each pixel instead of mixing two; better for flat drawings")
     parser.add_argument("--invert", action="store_true", help="for dark drawings on a light background")
@@ -132,10 +138,21 @@ def ball(size, angle):
     return gray_picture(((0.04 + 0.7 * shade + 0.5 * glow) * (hypot(x, y) < 1)) ** (1 / _EYE))
 
 
+def crossing(at):
+    """A picture of "Sign video test" (see above), `at` from 0 to 1 of its loop."""
+    rows, cols, size = 330, 480, 200
+    y, x = mgrid[:rows, :cols]
+    picture = gray_picture(0.15 + 0.35 * y / rows + 0.1 * x / cols + 0.3 * ((y % 55 < 6) | (x % 60 < 6)))
+    disc = hypot(*(mgrid[:size, :size] + 0.5 - size / 2)) < size / 2
+    left = round((cols - size) * (1 - math.cos(2 * math.pi * at)) / 2)
+    picture.paste(ball(size, 2 * math.pi * at), (left, (rows - size) // 2), gray_picture(disc))
+    return picture
+
+
 def test_card():
     """The picture of "Sign video test card" (see above)."""
     count = len(PIXEL_FILLS) - 1
-    colors = TONES + [_paint(f"{round(255 * bright):02X}" * 3) for bright, _ in PIXEL_FILLS[1:]]
+    colors = GRAYS + [_paint(f"{round(255 * bright):02X}" * 3) for bright, _ in PIXEL_FILLS[1:]]
     fills, owner = zeros((84, 8 * count), dtype=int), zeros((84, 8 * count), dtype=int)
     for k in range(count):
         fills[:12, 8 * k:8 * k + 8] = k + 1
@@ -148,7 +165,7 @@ def test_card():
             owner[row:row + rows, col:col + cols] = picture.owner
 
     gradient = gray_picture(tile(linspace(0, 1, 8 * count), (12, 1)))
-    for row, col, tones in ((28, 2, TONES[:1]), (40, 8 * count - 32, TONES)):
+    for row, col, tones in ((28, 2, GRAYS[:1]), (40, 8 * count - 32, GRAYS)):
         paste(image_to_pixels(gradient, 8 * count, 12, colors=tones, black=0), row, 0)
         paste(image_to_pixels(ball(240, 0.9), 30, 28, colors=tones), 56, col)
     # Lines 1 pixel wide: a ring, a cross and a square with its diagonals, as wide as tall
@@ -167,40 +184,67 @@ def test_card():
 # Blueprints
 # ---------------------------------------------------------------------------
 
-def add_tv(bp, frames, x=0, label=None, **options):
-    """A TV with its left side at x and its lowest part on the ground, with a label under it. Returns it and where the
-    next one goes."""
+def add_tv(bp, frames, **options):
+    """A TV with its left side at x = 0 and its lowest part on the ground."""
     trial = sign_video(Blueprint(), frames[:1], **options)
-    corner = trial.screen[1].pos  # the lower left corner of its bezel, over the gate and the label
-    tv = sign_video(bp, frames, pos=(x - corner.x, 0, (2 if label else 1) - corner.z), **options)
-    if label:
-        bp.add(MediumDigitalSign((x + 3, 0, 0), "DF7F01", label))
-    return tv, x + tv.screen[0].bounds.x + 4
+    corner = trial.screen[1].pos  # the lower left corner of its bezel, over the gate
+    return sign_video(bp, frames, pos=(-corner.x, 0, 1 - corner.z), **options)
 
 
-def describe(name, bp, tvs):
+def describe(name, bp, tv):
     """Prints what a blueprint has."""
     parts = bp.bodies[0].childs
-    signs = [sign for tv in tvs for sign in {id(s): s for frame in tv.frames for s in frame}.values()]
+    signs = {id(sign): sign for frame in tv.frames for sign in frame}.values()
     texts = [sign.text for sign in signs]
     print(f"{name}: {len(parts)} parts, {len(signs)} signs with {sum(map(len, texts)):,} characters, up to "
           f"{max(map(len, texts), default=0):,} in one")
+
+
+def packet_size(text):
+    """About how many bytes the game sends to place a blueprint. How it packs them is a guess: the JSON through LZ4, the
+    fast one (blueprints of 1.3 MB that it leaves in 90 KB do work). This is within 1% of what the lz4 package gives."""
+    data = text.encode()
+    seen, size, at, end, misses = {}, 0, 0, len(data) - 12, 64
+    while at < end:
+        key = data[at:at + 4]
+        slot = hash(key) & 4095  # it only remembers where it saw the last 4096 different pieces, more or less
+        last, seen[slot] = seen.get(slot, -1), at
+        if last < 0 or at - last > 65535 or data[last:last + 4] != key:
+            step = misses >> 6  # and it goes faster and faster while it finds nothing
+            misses, size, at = misses + 1, size + step, at + step
+            continue
+        length = 4
+        while at + length < end and data[last + length] == data[at + length]:
+            length += 1
+        misses, size, at = 64, size + 3 + (length > 18), at + length
+    return size + len(data) - at
+
+
+def check_size(bp, tv, cols):
+    """Prints how much of the packet a blueprint takes, and what to change if it is too much."""
+    size = packet_size(dump_string_from_blueprint(bp))
+    print(f"  about {math.ceil(size / 1024)} KB to place it, and the game takes up to {PACKET // 1024}")
+    if size > PACKET:
+        room = 0.95 * PACKET / size
+        seconds = len(tv.frames) * tv.frame_ticks / 40
+        print("  TOO BIG: the lift will probably stay empty. It should fit with one of these:")
+        print(f"    --cols {math.floor(cols * room ** 0.7)}, --seconds {math.floor(10 * seconds * room) / 10} or "
+              f"--ticks {math.ceil(tv.frame_ticks / room)}; --gray 1 and a higher --steady also help")
 
 
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
 
-def check_signs(tv, frames):
-    """Up to 6 signs per color and frame, all of them inside the left side of the bezel, in 3 spots."""
+def check_signs(tv):
+    """All of the signs are inside the left side of the bezel, in 3 spots."""
     side = tv.screen[1]
-    for signs, frame in zip(tv.frames, frames):
-        assert len(signs) <= 6 * len(frame.colors), f"{len(signs)} signs in a frame"
-        for sign in signs:
-            inside = side.pos.x == sign.pos.x and side.pos.y == sign.pos.y - 2 \
-                and side.pos.z <= sign.pos.z <= side.pos.z + side.bounds.z - 2
-            assert inside, "a sign out of the bezel"
-    spots = Counter((s.pos.x, s.pos.y, s.pos.z) for frame in tv.frames for s in frame)
+    signs = [sign for frame in tv.frames for sign in frame]
+    for sign in signs:
+        inside = side.pos.x == sign.pos.x and side.pos.y == sign.pos.y - 2 \
+            and side.pos.z <= sign.pos.z <= side.pos.z + side.bounds.z - 2
+        assert inside, "a sign out of the bezel"
+    spots = {(sign.pos.x, sign.pos.y, sign.pos.z) for sign in signs}
     assert len(spots) <= 3, f"signs in {len(spots)} spots"
 
 
@@ -214,7 +258,7 @@ def check_loop(bp, tv, label):
     sim.set_input(tv.switch, True, on)
     sim.set_input(tv.switch, False, off)
     end = off + (count + 2) * ticks + 10
-    drivers = list({id(driver): driver for driver in tv.drivers}.values())
+    drivers = list({id(driver): driver for frame in tv.drivers for driver in frame}.values())
     history = sim.run(until=end, watch=drivers)
     shown = [set() for _ in range(end + 1)]
     for driver in drivers:
@@ -228,8 +272,8 @@ def check_loop(bp, tv, label):
                 since = None
     first = next(t for t, now in enumerate(shown) if now)
     for t in range(first, off):
-        wanted = {id(tv.drivers[(t - first) // ticks % count])}
-        assert shown[t] == wanted, f"{label}: {len(shown[t])} frames at tick {t}, or the wrong one"
+        wanted = {id(driver) for driver in tv.drivers[(t - first) // ticks % count]}
+        assert shown[t] == wanted, f"{label}: not the signs of one frame at tick {t}"
     assert not shown[end], f"{label}: it doesn't stop"
     print(f"  {label}: {count} frames of {ticks} tick(s), {count * ticks / 40:.2f} s; 2 loops simulated, one frame at "
           f"a time")
@@ -257,36 +301,29 @@ def save(name, bp):
 def main():
     args = command_line().parse_args()
     if args.file:
-        colors = args.colors or TONES[:args.gray]
+        colors = args.colors or GRAYS[:args.gray]
         frames, ticks = animation_to_pixels(args.file, args.cols, args.rows, frame_ticks=args.ticks, start=args.start,
                                             duration=args.seconds, colors=colors, gamma=args.gamma, black=args.black,
-                                            dither=args.dither, invert=args.invert)
+                                            dither=args.dither, invert=args.invert, steady=args.steady)
         bp = Blueprint()
-        tv, _ = add_tv(bp, frames, frame_ticks=ticks, switch=args.switch, doglitchweld=not args.spread)
+        tv = add_tv(bp, frames, frame_ticks=ticks, switch=args.switch, doglitchweld=not args.spread)
         rows, cols = frames[0].fills.shape
         width, height = frames[0].blocks
         print(f"{args.file}: {len(frames)} frames, {len({id(frame) for frame in frames})} different, of {cols}x{rows} "
               f"pixels ({width:.1f} x {height:.1f} blocks); text in {', '.join(frames[0].colors)}")
-        blueprints = [("Sign video", bp, [(tv, frames, args.file)])]
+        blueprints = [("Sign video", bp, tv, args.file)]
     else:
         if len(sys.argv) > 1:
             print("(the options are for a file: this builds the tests as they are)")
         card, video = Blueprint(), Blueprint()
-        picture = [test_card()]
-        cards = [(add_tv(card, picture)[0], picture, "card")]
-        turning = [ball(240, 2 * math.pi * k / 24) for k in range(24)]
-        videos, x = [], 0
-        for label, tones in (("1 color", TONES[:1]), ("2 colors", TONES)):
-            frames, ticks = animation_to_pixels(turning, 48, colors=tones)
-            tv, x = add_tv(video, frames, x, label, frame_ticks=ticks)
-            videos.append((tv, frames, label))
-            x += 3
-        blueprints = [("Sign video test card", card, cards), ("Sign video test", video, videos)]
-    for name, bp, tvs in blueprints:
-        describe(name, bp, [tv for tv, *_ in tvs])
-        for tv, frames, label in tvs:
-            check_signs(tv, frames)
-            check_loop(bp, tv, label)
+        frames, ticks = animation_to_pixels([crossing(k / 40) for k in range(40)], 72, frame_ticks=3)
+        blueprints = [("Sign video test card", card, add_tv(card, [test_card()]), "card"),
+                      ("Sign video test", video, add_tv(video, frames, frame_ticks=ticks), "ball")]
+    for name, bp, tv, label in blueprints:
+        describe(name, bp, tv)
+        check_size(bp, tv, args.cols)
+        check_signs(tv)
+        check_loop(bp, tv, label)
         save(name, bp)
 
 

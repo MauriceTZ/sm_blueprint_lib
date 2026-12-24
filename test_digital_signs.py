@@ -125,6 +125,22 @@ def test_lua_values():
     check(isinstance(decode_lua_data(encode_lua_data(1.0)), int), "whole floats are stored as ints, like the game")
 
 
+def smallest_lz4(data):
+    """The size of the smallest LZ4 block, by trying every match with every length (without the extra bytes that 15
+    literals in a row take)."""
+    n = len(data)
+    rest = [n - at for at in range(n + 1)]  # bytes for what is left from each place on
+    for at in range(n - 1, -1, -1):
+        rest[at] = rest[at + 1] + 1
+        for start in range(at if at <= n - 12 else 0):
+            size = 0
+            while at + size < n - 5 and data[start + size] == data[at + size]:
+                size += 1
+                if size > 3:
+                    rest[at] = min(rest[at], 3 + (size > 18) + rest[at + size])
+    return rest[0] + 1
+
+
 def test_lz4():
     rng = random.Random(1)
     for _ in range(2000):
@@ -132,6 +148,22 @@ def test_lz4():
         alphabet = rng.choice([b"a", b"ab", b"abc d", bytes(range(256))])
         data = bytes(rng.choice(alphabet) for _ in range(size))
         check(_lz4_decompress(_lz4_compress(data)) == data, f"LZ4 round trip failed for {data[:20]!r}...")
+    # As small as it can be, or a couple of bytes more
+    more = []
+    for _ in range(100):
+        alphabet = rng.choice([b"ab", b"abcd"])
+        data = bytes(rng.choice(alphabet) for _ in range(rng.choice([13, 20, 30, 60])))
+        more.append(len(_lz4_compress(data)) - smallest_lz4(data))
+    check(max(more) <= 3 and sum(more) < 80, f"LZ4 blocks {sum(more)} bytes over the smallest ones, {max(more)} in one")
+    words = [bytes(rng.randrange(256) for _ in range(rng.randrange(3, 12))) for _ in range(4)]  # like the texts of pictures
+    data = b"".join(rng.choice(words) for _ in range(150))
+    check(len(_lz4_compress(data)) <= smallest_lz4(data) + 1, f"{len(_lz4_compress(data))} bytes, not {smallest_lz4(data)}")
+    # A piece that repeats within reach (65535 bytes back) and out of it, after a long run
+    piece = bytes(rng.randrange(256) for _ in range(600))
+    for gap, expected in ((64000, 600), (66000, 1200)):
+        data = piece + bytes(gap) + piece + b"12345"
+        block = _lz4_compress(data)
+        check(_lz4_decompress(block) == data and expected < len(block) < expected + gap // 255 + 30, f"{gap} bytes apart: {len(block)}")
 
 
 if __name__ == "__main__":

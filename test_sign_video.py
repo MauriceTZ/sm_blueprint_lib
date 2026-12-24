@@ -9,22 +9,17 @@ import math
 import random
 from collections import Counter
 
-from numpy import array, flatnonzero, full, ndenumerate, where, zeros
+from numpy import arange, array, clip, flatnonzero, full, maximum, where, zeros
+from numpy.random import default_rng
 
 from src.sm_blueprint_lib import *
 from src.sm_blueprint_lib.sign_grid import _BLANK_PX
-from src.sm_blueprint_lib.sign_pixels import _EYE, _hues, _paint, _shown
-from test_sign_animation import timelines
+from src.sm_blueprint_lib.sign_pixels import _EYE, _STEP, _hues, _paint, _shown, _still
+from test_sign_animation import check, check_shown, failures, timelines
 from test_sign_character_screen import cells_of, mounted
 
-failures = []
 FILL_OF = {marks: fill for fill, (_, marks) in enumerate(PIXEL_FILLS)}
 WIDTH, HEIGHT = PIXEL_BLOCKS
-
-
-def check(condition, message):
-    if not condition:
-        failures.append(message)
 
 
 def image(values, mode="L"):
@@ -126,7 +121,7 @@ def light(picture):
 
 def test_light():
     """A flat gray gives, on average, the light it should; without dither, each pixel takes the nearest fill."""
-    for colors in (None, ["FFFFFF", "606060"], ["606060", "FFFFFF"]):
+    for colors in (None, ["FFFFFF"], ["606060", "FFFFFF"]):
         for value in range(0, 256, 5):
             wanted = (value / 255) ** _EYE
             picture = image_to_pixels(image(full((16, 16), value)), 16, 16, colors=colors, black=0)
@@ -135,13 +130,13 @@ def test_light():
             check(len(set(picture.fills.ravel())) <= 2, f"{colors}: {value} mixes {set(picture.fills.ravel())}")
             nearest = image_to_pixels(image(full((16, 16), value)), 16, 16, colors=colors, black=0, dither=False)
             [got] = set(light(nearest).ravel().round(9))
-            tones = _hues(["FFFFFF"] if colors is None else colors)[0][1]
+            tones = _hues(colors or GRAYS)[0][1]
             best = min(tones, key=lambda tone: abs(tone - wanted ** (1 / _EYE)))
             check(abs(got ** (1 / _EYE) - best) < 1e-6, f"{colors}: {value} looks {got ** (1 / _EYE):.3f}, and {best:.3f} is nearer")
     # gamma, black and invert
     ramp = image([range(256)] * 8)
     for gamma in (1.0, 1.6):
-        got = light(image_to_pixels(ramp, 32, 8, gamma=gamma, black=0)).mean(0)
+        got = light(image_to_pixels(ramp, 32, 8, gamma=gamma, black=0, colors=["FFFFFF"])).mean(0)
         check(max(abs(got - (array(range(32)) * 8 + 3.5) ** gamma / 255 ** gamma)) < 0.06, f"gamma {gamma}: {got}")
     picture = image_to_pixels(ramp, 256, 8, black=0.5, dither=False)
     check((picture.fills[:, :127] == 0).all() and (picture.fills[:, 128:] > 0).all(), "black=0.5 leaves the darker half blank")
@@ -165,6 +160,12 @@ def test_colors():
     for hue, tones, colors, fills in _hues(["FFFFFF", "606060", "303030"]):
         check(list(tones) == sorted(set(tones)) and len(tones) == len(colors) == len(fills) and tones[0] == 0, f"tones {tones}")
         check(list(colors)[1:] == sorted(colors[1:], reverse=True), "each color starts where the darker one ends")
+    for colors in (["FFFFFF"], ["606060"], GRAYS, ["101010", "FFFFFF"], ["FFFFFF", "FDFDFD"]):
+        _, tones, owner, fills = _hues(colors)[0]
+        check((tones[-1], owner[-1], fills[-1]) == (_shown("FFFFFF" if "FFFFFF" in colors else colors[0]), colors.index("FFFFFF") if "FFFFFF" in colors else 0, 13),
+              f"{colors}: the brightest one is {tones[-1]}")
+        check((tones[1:] - tones[:-1])[1:].min(initial=1) >= _STEP - 1e-9, f"{colors}: tones too close, {tones}")
+    check(len(_hues(GRAYS)[0][1]) == 14, "13 grays")
     # Picked from the picture, and painted so that the game shows them as they are
     picture = image_to_pixels(stripes, 40, 8, colors=5)
     check(sorted(picture.colors) == ["0000FF", "FF0000", "FFFFFF"], f"colors picked: {picture.colors}")
@@ -209,12 +210,98 @@ def test_layers():
     layers = picture.layers()
     check([(s.text, s.color, s.pos) for s in anim.frames[0]] == [(text, color, Pos(10, 4, 7) + (right, 0, up)) for text, color, (right, up) in layers],
           "a picture as a frame")
-    check(anim.frames[0] is anim.frames[2] and anim.frames[1] == [], "a picture that repeats shares its signs, and a blank one has none")
+    check(anim.frames[0] == anim.frames[2] and anim.frames[1] == [], "a picture that repeats shares its signs, and a blank one has none")
     check(anim.logic[1].pos == Pos(10 + layers[0][2][0], 5, 7), f"the logic behind the signs: {anim.logic[1].pos}")
     check(sign_animation(Blueprint(), [blank, blank]).frames == [[], []], "only blank frames")
+    pictures = crossing(60, 50, ["FFFFFF"], 4, random.Random(7))
+    anim, alone = (sign_animation(Blueprint(), pictures, dedupe=dedupe) for dedupe in (True, False))
+    count = lambda anim: sum(len(text) for text in {builtins.id(s): s.text for frame in anim.frames for s in frame}.values())
+    check(count(anim) < 0.6 * count(alone) and [len(frame) for frame in alone.frames] == [6] * 4, "pictures share what they have in common")
     anim = sign_animation(Blueprint(), [[("a", "FF0000", (2, 3)), ("b", "00FF00")], "c"], enable_pos=(9, 9, 9))
     check([s.pos for s in anim.frames[0] + anim.frames[1]] == [Pos(2, 0, 3), Pos(0, 0, 0), Pos(0, 0, 0)], "a moved layer")
     check(anim.enable.pos == Pos(9, 9, 9) and anim.switch.pos == Pos(8, 9, 9), "enable_pos")
+
+
+def crossing(rows, cols, colors, count, rng):
+    """Pictures of a square of noise that goes along a still background, which is also noise."""
+    back, pictures = random_picture(rows, cols, colors, 0.3, rng), []
+    for k in range(count):
+        noise, here = random_picture(rows, cols, colors, 0.3, rng), zeros((rows, cols), dtype=bool)
+        here[rows // 4:rows // 4 + 9, 3 * k:3 * k + 9] = True
+        pictures.append(PixelPicture(where(here, noise.fills, back.fills), colors, None if back.owner is None else where(here, noise.owner, back.owner)))
+    return pictures
+
+
+def test_shared():
+    """Each frame draws its whole picture, every pixel once, and what doesn't change is in signs that several share."""
+    rng = random.Random(5)
+    characters = lambda layered: sum(len(text) for text, *_ in {layer for layers in layered for layer in layers})
+    for rows, cols in ((30, 50), (37, 43), (6, 120)):
+        for colors in (["FFFFFF"], ["606060", "FFFFFF"]):
+            for count in (1, 2, 3, 8, 13):
+                label = f"{cols}x{rows}, {len(colors)} colors, {count} pictures"
+                pictures = crossing(rows, cols, colors, count, rng)
+                frames = pictures + pictures[:count // 2]  # some come back
+                layered = shared_layers(frames)
+                for picture, layers in zip(frames, layered):
+                    check_picture(picture, layers, (0, 0), label)
+                check(layered[count:] == layered[:count // 2], f"{label}: other signs when it comes back")
+                part = characters(layered) / characters([picture.layers() for picture in pictures])
+                check(part < 0.7 if count > 3 else part <= 1, f"{label}: {part:.0%} of the text")
+    one, other = shared_layers(crossing(30, 50, GRAYS, 2, rng))
+    check(not set(one) & set(other), "signs for what only two small pictures share")
+    # A picture that is the same with its colors in another order, one with other colors, and pictures of other sizes
+    one, other = crossing(60, 50, GRAYS, 2, rng)
+    other = PixelPicture(other.fills, GRAYS[::-1], 1 - other.owner)
+    painted = PixelPicture(one.fills, GRAYS, where(one.fills % 5 == 0, 1 - one.owner, one.owner))
+    layered = shared_layers([one, other, painted], (20, 0))
+    check(len(set(layered[0]) & set(layered[1])) == 12, "colors in another order")
+    for picture, layers in zip((one, other, painted), layered):
+        check_picture(picture, layers, (20, 0), "other colors")
+    small = random_picture(12, 20, ["FF0000"], 0.3, rng)
+    check(shared_layers([one, small, one]) == [one.layers(), small.layers(), one.layers()], "pictures of other sizes")
+
+
+def test_steady():
+    """What barely changes stays still, never too far from what it was, and the rest is left as it is."""
+    rng = default_rng(6)
+    for shape in ((13, 20, 34), (8, 12, 20, 3)):
+        steps = rng.normal(0, rng.choice([0, 0.004, 0.02], (1, *shape[1:3], *[1] * (len(shape) - 3))), shape)
+        values = clip(rng.random((1, *shape[1:])) + steps.cumsum(0), 0, 1).astype("float32")
+        for values, most in ((values, 0.01), (values, 0.05), (rng.uniform(0.4, 0.6, shape).astype("float32"), 0.05)):
+            still = _still(values, most, 0.1)
+            off = abs(maximum(still, 0.1) - maximum(values, 0.1)).reshape(*shape[:3], -1).max(3)
+            check(off.max() <= 2.5 * most + 1e-5, f"{shape}: a pixel {off.max():.3f} off with {most}")
+            # Of all the pictures with the same average: the furthest one for each pixel, and that on average for a part
+            for r in range(0, shape[1], 6):
+                for c in range(0, shape[2], 10):
+                    part, away = still[:, r:r + 6, c:c + 10], off[:, r:r + 6, c:c + 10]
+                    same = [k for k in range(shape[0]) if (part[k] == part[0]).all()]
+                    worst = (away[same].max(0) ** 2).mean() ** 0.5
+                    check(worst <= most + 1e-5, f"{shape}: a part {worst:.3f} off with {most}")
+    noise = 0.5 + rng.uniform(-0.03, 0.03, (8, 12, 20)).astype("float32")
+    still = _still(noise, 0.05, 0.1)
+    check((still == still[0]).all() and abs(still[0] - noise.mean(0)).max() < 1e-5, "a still picture with noise is its average")
+    noise[5, 3, 4] = 1
+    still = _still(noise, 0.05, 0.1)
+    check((still[:, :6, 10:] == still[0, :6, 10:]).all() and still[5, 3, 4] == 1, "a pixel that shines for a frame")
+    check((still[:4, :6, :10] == still[0, :6, :10]).all() and (still[6:, :6, :10] == still[6, :6, :10]).all(), "the frames around it")
+    dark = where(arange(20) % 3 == 0, 0.5, rng.uniform(0, 0.09, (8, 12, 20))).astype("float32")
+    still = _still(dark, 0.01, 0.1)
+    check((still == still[0]).all() and ((still < 0.1) == (dark < 0.1)).all(), "changes in what is too dark to be drawn")
+    # The whole way: a noisy video of a square over a background, which keeps its place and its brightness
+    pictures = []
+    for k in range(10):
+        values = 100 + rng.uniform(-6, 6, (36, 60))
+        values[8:20, 5 * k:5 * k + 12] = 255
+        pictures.append(image(values.round()))
+    still, _ = animation_to_pixels(pictures, 60, 36, dither=False)
+    moving, _ = animation_to_pixels(pictures, 60, 36, dither=False, steady=0)
+    square = [flatnonzero(light(picture)[12] > 0.9).tolist() for picture in still]
+    check(square == [list(range(5 * k, 5 * k + 12)) for k in range(10)], f"the square is at {square}")
+    check(all(light(picture)[24:].std() < 1e-6 for picture in still), "the background is still")
+    size = lambda frames: sum(len(text) for text, *_ in {layer for layers in shared_layers(frames) for layer in layers})
+    check(size(still) < 0.6 * size(moving), f"{size(still)} characters, and {size(moving)} without steady")
 
 
 def test_tv():
@@ -263,6 +350,10 @@ def test_tv():
     tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], backdrop="101010", bezel="808080")
     check(tv.frame_ticks == 5 and len(tv.frames) == 2 and {s.color for s in tv.frames[0]} == {"FFFFFF", "606060"}, "from pictures")
     check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 4, "colors of the TV")
+    noisy = [image([[rng.randrange(195, 205) for _ in range(120)] for _ in range(72)]) for _ in range(4)]
+    still, moving = (sign_video(Blueprint(), noisy, 60, **options) for options in ({}, {"steady": 0}))
+    count = [len({builtins.id(s) for frame in tv.frames for s in frame}) for tv in (still, moving)]
+    check(count == [6, 24], f"steady: {count} signs")
 
 
 def test_play():
@@ -286,6 +377,12 @@ def test_play():
         wrong = [t for t in range(start, off) if [k for k in on if on[k][t]] != [order[(t - start) // ticks % len(order)]]]
         check(not wrong, f"{order}, {ticks} ticks: the wrong frame at {wrong[:5]}")
         check(not any(state[-1] for state in on.values()), f"{order}: it doesn't stop")
+    # With signs that several frames share
+    for colors, count, ticks in ((["FFFFFF"], 9, 1), (GRAYS, 6, 3)):
+        bp, pictures = Blueprint(), crossing(24, 60, colors, count, rng)
+        tv = sign_video(bp, pictures, frame_ticks=ticks)
+        check(len({len(drivers) for drivers in tv.drivers} - {1}) > 0, f"{count} frames: nothing shared")
+        check_shown(bp, tv, 3, f"{count} frames that share signs")
     bp = Blueprint()
     tv = sign_video(bp, [pictures[0]])
     on = timelines(bp, tv.switch, [tv.enable], 10, 30, 60)[0]
@@ -293,7 +390,7 @@ def test_play():
 
 
 if __name__ == "__main__":
-    for test in (test_fills, test_place, test_light, test_colors, test_sources, test_layers, test_tv, test_play):
+    for test in (test_fills, test_place, test_light, test_colors, test_sources, test_layers, test_shared, test_steady, test_tv, test_play):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")
