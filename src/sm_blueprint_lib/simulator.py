@@ -16,6 +16,9 @@ Timing model (the same one the prebuilds assume):
   unless it is driven with set_input() / press().
 - Parts without outputs (Totebot heads, lights, ...) are not simulated; watch the part
   that drives them instead.
+- Parts start in the state saved in the blueprint (`active`). The game doesn't when the lift
+  places it: every part starts off, so an XOR gate wired to itself forgets what it was saved
+  with, and a NOR gate takes a tick to turn on. placed=True starts like that.
 
 Example:
     sim = LogicSimulator(bp)
@@ -52,7 +55,7 @@ def _part_id(part: Any) -> int:
 
 
 class LogicSimulator:
-    def __init__(self, blueprint: Blueprint | str | dict):
+    def __init__(self, blueprint: Blueprint | str | dict, placed: bool = False):
         if isinstance(blueprint, Blueprint):
             blueprint = dump_string_from_blueprint(blueprint)
         if isinstance(blueprint, str):
@@ -82,7 +85,7 @@ class LogicSimulator:
                     self.kind[pid] = _INPUT
                 else:
                     self.kind[pid] = _OTHER
-                self.out[pid] = bool(controller.get("active", False))
+                self.out[pid] = bool(controller.get("active", False)) and not placed
                 for target in targets:
                     self.children[pid].append(target)
                     self.parents[target].append(pid)

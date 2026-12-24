@@ -180,6 +180,21 @@ def _trimmed(text):
     return "\n".join(line if k == longest else line.rstrip() for k, line in enumerate(lines))
 
 
+def _turn_on_when_placed(cells, rest, gate):
+    """Turns on some XOR gates wired to themselves when the lift places the blueprint, which starts with
+    every gate off, whatever state they were saved in. gate(paint, mode, active) makes the gates it takes: 1,
+    and 1 more per 255 cells. `rest` is any NOR that is on at rest: it turns on at tick 1 and `started` at
+    tick 2, for good, so a NOR of both is on just at tick 1."""
+    if not cells:
+        return
+    started = gate("888888", "or", True)
+    _old_connect([rest, started], started)
+    for n in range(0, len(cells), 255):
+        turn_on = gate("00FF00", "nor")
+        _old_connect([rest, started], turn_on)
+        _old_connect(turn_on, cells[n:n + 255])
+
+
 def _position_colors(color, ncols, nrows):
     """[row][column] colors, from one color for all, one per row or one per position."""
     def single(value):  # a hex string or (r, g, b)
@@ -315,7 +330,8 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
 
     pos: the text is centered on a Small sign at pos (the signs themselves are moved left by
         whole blocks). It faces the same way as a sign placed there.
-    text: what it shows when placed, one string per row (or rows separated by "\\n").
+    text: what it shows when placed, one string per row (or rows separated by "\\n"). The lift places
+        blueprints with every gate off, so it takes some gates to turn it on: 1, and 1 per 255 strokes.
     color: the color of the letters, "FF0000" or (255, 0, 0): one for all, a list with one per
         row, or a list per row with one per position. It takes no extra parts, but stays with
         the position whatever is written there. It is the paint color of the signs; their
@@ -527,6 +543,7 @@ def sign_character_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequ
             cursor_signs[r, c] = made[len(strokes):]
             _old_connect([chosen, cursor_pin], cursor_gates[r, c])
             _old_connect(cursor_gates[r, c], list(cursor_signs[r, c]))
+    _turn_on_when_placed([cell for cell in cells.flat if cell.controller.active], write_off, gate)
     bp.add([list(signs.flat), list(cursor_signs.flat) if cursor else [], logic, list(char_input.flat),
             list(index_input.flat), write, char_switches, index_switches, others]
            + [part for part in (cursor_pin, write_button, cursor_switch, block) if part])

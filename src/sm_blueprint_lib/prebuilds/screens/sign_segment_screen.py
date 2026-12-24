@@ -64,7 +64,7 @@ from ...pos import *
 from ...sign_grid import CELL_PX, LINE_BLOCKS, PX_BLOCKS
 from ...utils import _old_connect, get_bits_required, num_to_bit_list
 from .sign_character_screen import (MODULE_COLORS, _BEZEL_COLOR, _BOARD_COLOR, _LETTER_PX, _PIN_COLOR, _blanks,
-                                    _inputs, _position_colors)
+                                    _inputs, _position_colors, _turn_on_when_placed)
 
 __all__ = ["SEGMENT_SHAPES", "SignSegmentScreen", "segment_strokes", "sign_segment_screen"]
 
@@ -206,7 +206,8 @@ def sign_segment_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequen
 
     pos: the text is centered on a Small sign at pos (the signs themselves are to the left, inside the
         bezel). It faces the same way as a sign placed there.
-    text: what it shows when placed, one string per row (or rows separated by "\\n").
+    text: what it shows when placed, one string per row (or rows separated by "\\n"). The lift places
+        blueprints with every gate off, so it takes some gates to turn it on: 1, and 1 per 255 strokes.
     color: the color of the letters, as in sign_character_screen: one for all, a list with one per row, or a
         list per row with one per position. It takes no extra parts. None: the module's.
     module: the look, a "blue" window with white letters or a "green" one with black letters.
@@ -337,6 +338,7 @@ def sign_segment_screen(bp: Blueprint, ncols: int, nrows: int, pos: Pos | Sequen
             cursor_gates[r, c], cursor_signs[r, c] = gate("00FFFF", "and"), sign(r, c, _CURSOR, 0)
             _old_connect([*here, cursor_pin], cursor_gates[r, c])
             _old_connect(cursor_gates[r, c], cursor_signs[r, c])
+    _turn_on_when_placed([cell for cell in cells.flat if cell.controller.active], write_off, gate)
     bp.add([list(signs.flat), list(cursor_signs.flat) if cursor else [], logic, list(char_input.flat),
             list(index_input.flat), write, char_switches, index_switches, others, window]
            + [part for part in (cursor_pin, write_button, cursor_switch) if part])

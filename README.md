@@ -177,6 +177,7 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 - `color` sets the color of the letters: one for all, a list with one per row, or a list per row with one per position, e.g. `color=[sm.PAINT_COLOR.Red, sm.PAINT_COLOR.Yellow]`. It takes no extra parts, and it stays with the position whatever is written there.
 - `backlight` is the type of block of the window (`sm.PlasticBlock` by default, the smoothest one), and `dot` the characters that draw a pixel. The font has no full block, so the default is a few narrow letters under combining marks, which take no width and overlap: they cover 90% of a rectangle a bit narrower than two digits, which leaves a thin gap between pixels.
+- `text` is what it shows when placed. The lift places blueprints with every gate off, so turning it on takes 1 gate, and 1 more per 255 strokes that are on.
 - `charset` limits the characters it can show, to use fewer parts. For 16x2 characters, with the cursor (32 of the signs and 33 of the gates):
 
 | charset | signs per character | signs | gates |
@@ -207,7 +208,7 @@ It is written like `sign_character_screen`, and with the same timing if the numb
 | 11 | 34 | 1167 | with a leg: capital Q and R |
 | 12 | 37 | 1263 | with the other diagonal: capital N |
 
-The bezel, the board and the labels take 7 parts more. S is the 5 in all of them. `charset` sets the characters it can show, any of printable ASCII (`sm.SEGMENT_SHAPES`): digits alone take 7 strokes, most symbols none but those of the letters, and `. : ; ! < > \` one or two more. With only a few characters, such as `"01"`, each one gets its own sign, as the font draws it. `cursor=True` adds an input that shows two lines under the character at the position on `index_input`; `color`, `backlight`, `switches` and `doglitchweld` are as in `sign_character_screen`, and `module` is `"blue"` or `"green"`.
+The bezel, the board and the labels take 7 parts more, and the initial text, 2 gates. S is the 5 in all of them. `charset` sets the characters it can show, any of printable ASCII (`sm.SEGMENT_SHAPES`): digits alone take 7 strokes, most symbols none but those of the letters, and `. : ; ! < > \` one or two more. With only a few characters, such as `"01"`, each one gets its own sign, as the font draws it. `cursor=True` adds an input that shows two lines under the character at the position on `index_input`; `color`, `backlight`, `switches` and `doglitchweld` are as in `sign_character_screen`, and `module` is `"blue"` or `"green"`.
 
 `python test_sign_segment_screen.py` simulates writes and checks the layout; `python demo_sign_lcd_small.py` builds a 16x2 screen to try in game and a sample of the letters with each number of strokes (`--help` shows its options).
 

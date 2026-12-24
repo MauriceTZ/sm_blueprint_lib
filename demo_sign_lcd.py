@@ -231,11 +231,11 @@ def controls(bp, screen):
 
 
 def check_writes(bp, screen, text, charset="all"):
-    """Writes characters with switches and a button, then compares every pixel."""
+    """Places the screen, writes characters with switches and a button, then compares every pixel."""
     ncols, nrows = screen.signs.shape[1], screen.signs.shape[0]
     shown = [list(line.ljust(ncols)) for line in text]
     tried, code, position, button, _ = controls(bp, screen)
-    sim = LogicSimulator(tried)
+    sim = LogicSimulator(tried, placed=True)
     t = 10
     count = ncols * nrows
     chars = CHARSETS[charset] or "A\u00e9B#"
@@ -258,13 +258,13 @@ def check_writes(bp, screen, text, charset="all"):
             wrong += len(on ^ {(x, y) for y in range(8) for x in range(5) if rows[y] >> (4 - x) & 1})
     assert wrong == 0, f"{wrong} pixels wrong after the writes"
     whose = "its" if tried is bp else "other"
-    print(f"  {len(writes)} writes simulated with {whose} switches and button: every pixel right")
+    print(f"  its initial text and {len(writes)} writes simulated with {whose} switches and button: every pixel right")
 
 
 def check_cursor(bp, screen):
     """Moves the cursor around, and turns it off."""
     tried, _, position, _, cursor = controls(bp, screen)
-    sim, count, t = LogicSimulator(tried), screen.cursor_gates.size, 10
+    sim, count, t = LogicSimulator(tried, placed=True), screen.cursor_gates.size, 10
     for index, on in ((0, True), (count - 1, True), (count // 2, True), (0, False)):
         for b, switch in enumerate(position):
             sim.set_input(switch, bool(index >> b & 1), t)

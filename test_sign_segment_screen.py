@@ -225,11 +225,26 @@ def test_colors():
 
 
 def test_initial_text():
-    bp, screen, *_ = build(4, 2, text=["Hi 5", "kO"])
-    sim = LogicSimulator(bp)
-    history = sim.run(until=30, watch=list(screen.cells.flat))
-    check(wrong_strokes(sim, screen, ["Hi 5", "kO  "]) == 0 and not any(history.values()), "the text it starts with, from the first tick")
-    check(all(s.controller.active == c.controller.active for s, c in zip(screen.signs.flat, screen.cells.flat)), "each sign starts as its cell")
+    """It shows from tick 2 when the lift places it, with every gate off, and stays on when a world loads with
+    the gates as they were."""
+    for ncols, nrows, text in ((4, 2, ["Hi 5", "kO"]), (16, 4, ["8" * 16] * 4), (1, 1, "x")):
+        lit = sum(len(segment_strokes()[1][ord(char)]) for line in text for char in line if char != " ")
+        bp, screen, chars, index, write, _ = build(ncols, nrows, text=text)
+        shown, cells = [line.ljust(ncols) for line in text], list(screen.cells.flat)
+        for placed, since in ((True, 2), (False, 0)):
+            sim = LogicSimulator(bp, placed=placed)
+            history = sim.run(until=30, watch=cells)
+            check(wrong_strokes(sim, screen, shown) == 0, f"{text}, placed={placed}: the text it starts with")
+            check(sorted(change for changes in history.values() for change in changes) == [(since, True)] * (lit if placed else 0),
+                  f"{text}, placed={placed}: each stroke turns on once, at tick {since}")
+            for t, code in ((40, ord("E")), (60, 32), (80, ord("7"))):  # write turns on and off, and the text stays
+                set_value(sim, chars, code, t)
+                sim.press(write, t, 9)
+                sim.run(until=t + 19)
+                check(wrong_strokes(sim, screen, [chr(code) + shown[0][1:]] + shown[1:]) == 0, f"{text}, placed={placed}: {chr(code)!r} at 0")
+        check(all(s.controller.active == c.controller.active for s, c in zip(screen.signs.flat, cells)), "each sign starts as its cell")
+        blank = [p for p in build(ncols, nrows)[0].bodies[0].childs if isinstance(p, LogicGate)]
+        check(sum(isinstance(p, LogicGate) for p in bp.bodies[0].childs) - len(blank) == 1 + -(-lit // 255), f"{text}: gates to turn on {lit} strokes")
 
 
 def test_writes():
@@ -248,7 +263,7 @@ def random_writes(period, late=0, **options):
     """Writes a character every `period` ticks, code and position set `late` ticks after write, with the cursor on."""
     rng, label = random.Random(7), f"{options}: one write every {period} ticks"
     bp, screen, chars, index, write, cursor = build(4, 2, cursor=True, **options)
-    shown, sim, t = [list("    "), list("    ")], LogicSimulator(bp), 5
+    shown, sim, t = [list("    "), list("    ")], LogicSimulator(bp, placed=True), 5
     sim.set_input(cursor, True, 0)
     codes = sorted(screen.shapes) + [32, 0, 127]
     if options.get("code_bits") == 6:

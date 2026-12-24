@@ -19,6 +19,8 @@ for sign_character_screen works here too, without D7, if the strokes are even (t
 (--strokes): 3 parts more each, per character of the screen. It has no logic.
 
 What to look at:
+- The initial text should show as soon as it's placed: the lift places blueprints with every gate off, and
+  two gates turn its strokes on.
 - The strokes of a letter should meet at its corners, all along each row of "Sign LCD small letters".
 - The letters should be right on the surface of the window, and each label right over its pin.
 """
@@ -158,11 +160,11 @@ def letters_blueprint(module="blue"):
 # ---------------------------------------------------------------------------
 
 def check_writes(bp, screen, text):
-    """Writes characters with switches and a button, then compares every stroke."""
+    """Places the screen, writes characters with switches and a button, then compares every stroke."""
     nrows, ncols = screen.signs.shape[:2]
     shown = [list(line.ljust(ncols)) for line in text]
     tried, code, position, button, _ = controls(bp, screen)
-    sim, t, count = LogicSimulator(tried), 10, ncols * nrows
+    sim, t, count = LogicSimulator(tried, placed=True), 10, ncols * nrows
     codes = sorted(screen.shapes)
     writes = [(0, codes[0]), (count - 1, codes[-1]), (0, codes[len(codes) // 2]), (min(5, count - 1), 32),
               (count // 2, codes[len(codes) // 3])]
@@ -181,7 +183,8 @@ def check_writes(bp, screen, text):
             on = {stroke for cell, stroke in zip(screen.cells[r, c], screen.strokes) if sim.out[cell.controller.id]}
             wrong += len(on ^ screen.shapes.get(ord(shown[r][c]), set()))
     assert wrong == 0, f"{wrong} strokes wrong after the writes"
-    print(f"  {len(writes)} writes simulated with {'its' if tried is bp else 'other'} switches and button: every stroke right")
+    print(f"  its initial text and {len(writes)} writes simulated with {'its' if tried is bp else 'other'} switches and "
+          "button: every stroke right")
 
 
 def main():
