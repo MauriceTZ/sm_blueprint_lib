@@ -15,7 +15,7 @@ ALNUM, DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "0123456789"
 ASCII = "".join(map(chr, range(33, 127)))
 # Widths in px of the characters that draw the strokes: seen in game, or from the font
 WIDTH_PX = {**GAME_PX, "\u00af": 24, "_": 21, "\u2013": 24, "/": 18, "\\": 18, "\u00d7": 27, ".": 13, "\u00b7": 13, "<": 27,
-            ">": 27, "!": 13, "\u2017": 20, "\u02e1": 8, "\u2097": 8, "\u2e1c": 24, "X": 28, "W": 45, "@": 44}
+            ">": 27, "!": 13, "\u2017": 20, "\u02e1": 9, "\u2097": 9, "\u2e1c": 24, "X": 28, "W": 45, "@": 44}
 
 
 def check(ok, what):

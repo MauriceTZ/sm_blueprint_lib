@@ -16,16 +16,10 @@ circuit: each signal goes to the lower gate of its pin, and a pin with nothing w
 for sign_character_screen works here too, without D7, if the strokes are even (they are by default).
 
 "Sign LCD small letters": every letter and digit with 8, 9, 10, 11 and 12 strokes, to choose how many to use
-(--strokes): 3 parts more each, per character of the screen. It has no logic. The bottom row is the one of 10
-strokes with other upright bars, see below.
+(--strokes): 3 parts more each, per character of the screen. It has no logic.
 
 What to look at:
-- The upright bars on the sides of the letters. They are two characters that hadn't been seen in game,
-  U+02E1 and U+2097 (a small raised l and a small lowered one). If the font of the game lacks them, they
-  show as boxes, and the ones of the bottom row will have to take their place: U+00B9 and U+2081, a raised
-  and a lowered 1, which are known to show but have a flag at the top.
-- The leg of the R and the Q with 11 and 12 strokes: U+2E1C, not seen in game either.
-- The strokes of a letter should meet at its corners, as they do in the font.
+- The strokes of a letter should meet at its corners, all along each row of "Sign LCD small letters".
 - The letters should be right on the surface of the window, and each label right over its pin.
 """
 import argparse
@@ -135,28 +129,22 @@ def stroke_text(columns, char, width, first, dx):
     return text
 
 
-# Widths in px of the characters that draw the strokes
-WIDTH_PX = {"\u00af": 24, "\u02e1": 8, "\u2097": 8, "_": 21, "\u2013": 24, "\u00d7": 27, "/": 18, "l": 13, "\u2e1c": 24, "\\": 18,
-            "\u00b9": 17, "\u2081": 17}
-# Other characters for the upright bars. Their stem is 2 px to the right of their middle
-OTHER_BARS = {"b": ("\u00b9", 9), "c": ("\u2081", 9), "e": ("\u2081", -13), "f": ("\u00b9", -13)}
+# Widths in px of the characters that draw the strokes, as measured in game. An error of 1 px here adds up
+# along a row: with 8 for the upright bars, which are 8.5 before rounding, the ones at the ends were 13 px off
+WIDTH_PX = {"\u00af": 24, "\u02e1": 9, "\u2097": 9, "_": 21, "\u2013": 24, "\u00d7": 27, "/": 18, "l": 13, "\u2e1c": 24, "\\": 18}
 
 
 def letters_blueprint(module="blue"):
-    """Rows of every letter and digit, one per number of strokes, and one with OTHER_BARS. A sign per stroke
-    draws a whole row."""
+    """Rows of every letter and digit, one per number of strokes. A sign per stroke draws a whole row."""
     bp = Blueprint()
     window, paint = MODULE_COLORS[module]
     message = ALNUM[:26] + " " + ALNUM[26:]
-    rows = [(strokes, f"{strokes}: {3 * strokes + 1} parts", {}) for strokes in range(8, 13)]
-    rows.append((10, "10: \u00b9 and \u2081", OTHER_BARS))
-    for row, (strokes, label, others) in enumerate(rows):
-        z = 2 * (len(rows) - 1 - row)
+    for strokes in range(8, 13):
+        z = 2 * (12 - strokes)
         glyphs, shapes = segment_strokes(ALNUM, strokes)
-        glyphs |= others
         # The signs are behind the row's label, and the text, 12 blocks wide, over a block next to them
         bp.add(PlasticBlock((3, -1, z), window, (14, 1, 2)),
-               MediumDigitalSign((-2, -1, z), "DF7F01", label))
+               MediumDigitalSign((-2, -1, z), "DF7F01", f"{strokes}: {3 * strokes + 1} parts"))
         for stroke, (char, dx) in glyphs.items():
             columns = [k for k, c in enumerate(message) if stroke in shapes.get(ord(c), ())]
             text = stroke_text(columns, char, WIDTH_PX[char], round(2.6 / PX_BLOCKS["small"]), dx)

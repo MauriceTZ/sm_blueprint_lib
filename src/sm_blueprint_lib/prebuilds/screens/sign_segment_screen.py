@@ -74,9 +74,9 @@ _STROKES = "abcdefgx/|L\\"
 # What draws each stroke: a character of the font and where its middle goes, in px (48 per em) from the
 # middle of the position. a to g are those of a 7-segment display: top, right upper and lower, bottom,
 # left lower and upper, and middle. "|" is a center bar, "L" the leg of an R, and "." and ":" the lower
-# and the upper dot of a colon. All of them were seen in game but \u02e1, \u2097 and \u2e1c.
-_GLYPHS = {"a": ("\u00af", 0), "b": ("\u02e1", 11), "c": ("\u2097", 11), "d": ("_", 0), "e": ("\u2097", -11),
-           "f": ("\u02e1", -11), "g": ("\u2013", 0), "x": ("\u00d7", 0), "/": ("/", 0), "|": ("l", 0),
+# and the upper dot of a colon. \u02e1 and \u2097, 9 px wide, have their bar just left of their middle.
+_GLYPHS = {"a": ("\u00af", 0), "b": ("\u02e1", 11), "c": ("\u2097", 11), "d": ("_", 0), "e": ("\u2097", -10),
+           "f": ("\u02e1", -10), "g": ("\u2013", 0), "x": ("\u00d7", 0), "/": ("/", 0), "|": ("l", 0),
            "L": ("\u2e1c", 2), "\\": ("\\", 0), ".": (".", 0), ":": ("\u00b7", 0), "<": ("<", 0), ">": (">", 0),
            "!": ("!", 0)}
 _CURSOR = "\u2017"  # two lines, over and under stroke d, so it also shows with it on
