@@ -29,6 +29,15 @@ What to look at on the panel, from the top down, with the highest bit on the lef
     yellow    the PC, the address of the next instruction
     blue      the registers, r0 to r7
 On its right side: green while something is read, red while it's stored, orange for C, and white for the button.
+
+With --spread the rest of the CPU is on the ground behind the panel, instead of all of it in one block. Each group of
+gates has a sign in front of it that says what it is and what it does, and the names of the panel are at its sides. The
+rows, from the front to the back, with the color of their signs:
+    yellow    what starts the CPU, reads each instruction and takes it apart
+    white     the instructions, with a thread of gates each
+    blue      the bus, the registers and the PC
+    green     the memories and the screen, with the address where each one starts
+    orange    the adder, beside the RAM
 """
 import argparse
 import sys
@@ -234,8 +243,9 @@ def command_line():
     parser.add_argument("--module", choices=MODULE_COLORS, default="blue",
                         help="look of the screen (default: %(default)s)")
     parser.add_argument("--spread", action="store_true",
-                        help="put the logic on the ground behind the panel, a part per block, instead of all of it in "
-                             "one block")
+                        help="put the logic on the ground behind the panel, a part per block, with signs that say what "
+                             "each group of gates does, instead of all of it in one block")
+    parser.add_argument("--no-labels", action="store_false", dest="labels", help="leave out the signs of --spread")
     parser.add_argument("--no-button", action="store_false", dest="button",
                         help="leave out the button: connect something else to the white gate")
     parser.add_argument("--list", action="store_true", help="show the address and the words of each line")
@@ -329,7 +339,7 @@ def build(name, source, args):
     bp = Blueprint()
     cpu = von_neumann_cpu(bp, program, ram_words=args.ram, tram_words=args.tram, screen=args.screen,
                           charset=CHARSETS[args.charset], module=args.module, doglitchweld=not args.spread,
-                          switches=args.button)
+                          switches=args.button, labels=args.labels)
     size = packet_size(bp)
     print(f"{name}: {len(program.words)} words of program, {len(cpu.parts)} parts, {size / MAX_PACKET:.0%} of the most "
           f"that the game can place")

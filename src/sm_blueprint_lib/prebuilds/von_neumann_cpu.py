@@ -36,8 +36,9 @@ from numpy import array, concatenate
 from ..assembler import (CALL, EXT, GOTO, JC, LOAD, MOVE, POP, PUSH, RAM, ROM, SCREEN, STORE, SUB, TRAM, Program,
                          assemble)
 from ..blueprint import Blueprint
-from ..parts import Button, LogicGate, Timer
+from ..parts import Button, LargeDigitalSign, LogicGate, SmallDigitalSign, Timer
 from ..pos import *
+from ..sign_grid import _blanks
 from ..utils import _mounted, connect, num_to_bit_list
 from .adder import cla_1tick
 from .counter import counter, counter_decrement
@@ -50,6 +51,8 @@ __all__ = ["VonNeumannCPU", "von_neumann_cpu", "select_device"]
 
 _BITS = 16
 _BANK = 128  # words of ROM that share their lines: a gate takes up to 255 connections
+_SIGN_WIDTH = 8  # blocks, of a LargeDigitalSign
+_GROUND_WIDTH = 104  # blocks that the rows on the ground take at most
 
 
 @dataclass
@@ -72,21 +75,36 @@ class VonNeumannCPU:
     parts: list = field(repr=False, default_factory=list)
 
 
+# Kinds of groups of parts, in their order on the ground, with the color of their signs. Each one starts a row, but the
+# adder: it goes on with the last one, that of the RAM, as it is tall and would hide what is behind it
+_KINDS = {"control": "FFFF00", "instruction": "FFFFFF", "register": "50A0FF", "memory": "00FF80", "adder": "FF8000"}
+
+
+@dataclass
+class _Group:
+    """Parts that are placed together. On the ground, a sign says their title and what they do."""
+    kind: str
+    title: str
+    text: str
+    columns: int | None  # parts in each of their rows, or None if they are already in their places
+    parts: list = field(default_factory=list)
+
+
 class _Circuit:
-    """Makes gates that are already connected, in groups that are placed together at the end."""
+    """Makes gates that are already connected, in groups that are placed at the end."""
 
     def __init__(self):
-        self.groups = []  # lists of parts
+        self.groups = []
 
-    def group(self, columns=_BITS):
-        """The gates that come after it are placed together, in rows of that many. Returns them."""
-        self.parts, self.columns = [], columns
-        self.groups.append(self.parts)
-        return self.parts
+    def group(self, title, kind=None, text="", columns=8):
+        """The gates that come after it are of a new group or, with just a title, of the one that already has it."""
+        if kind:
+            self.groups.append(_Group(kind, title, text, columns))
+        [self.now] = [group for group in self.groups if group.title == title]
+        return self.now.parts
 
     def _add(self, part):
-        part.pos = Pos(len(self.parts) % self.columns, len(self.parts) // self.columns, 0)
-        self.parts.append(part)
+        self.now.parts.append(part)
         return part
 
     def gate(self, mode, *inputs, color="000000"):
@@ -116,11 +134,11 @@ class _Circuit:
         return array([[self.gate("nor", bit, color="FF0000"), self.gate("or", bit, color="FF0000")] for bit in bits],
                      dtype=object)
 
-    def build(self, prebuild, *args, **options):
+    def build(self, title, kind, text, prebuild, *args, **options):
         """What a prebuild returns. Its parts are a group of their own, as it places them."""
         apart = Blueprint()
         made = prebuild(apart, *args, **options)
-        self.groups.append(apart.bodies[0].childs)
+        self.groups.append(_Group(kind, title, text, None, apart.bodies[0].childs))
         return made
 
 
@@ -137,7 +155,8 @@ def _and(gate):
 
 def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence = (0, 0, 0), *, ram_words: int = 32,
                     tram_words: int = 64, screen: tuple | None = (16, 2), charset: str | None = None,
-                    module: str = "blue", doglitchweld: bool = True, switches: bool = True) -> VonNeumannCPU:
+                    module: str = "blue", doglitchweld: bool = True, switches: bool = True,
+                    labels: bool = True) -> VonNeumannCPU:
     """A 16 bit CPU with its program in a ROM. Press its button to start it.
 
     program: what assemble() returns, or a source for it.
@@ -147,8 +166,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
         but an access takes that many ticks at most, and half on average.
     screen: its columns and rows, or None to leave it out. It is a sign_character_screen with tiny pixels, and `module`
         and `charset` are its options. The fewer characters it can show, the fewer parts.
-    doglitchweld: put the logic in a single block behind the panel. If not, on the ground behind it, a part per block.
+    doglitchweld: put the logic in a single block behind the panel. If not, on the ground behind it, a part per block,
+        in rows by kind: control, instructions, bus and registers, memories, and the adder at the back.
     switches: also make the Button, on the front of `start`. Leave it off to wire your own.
+    labels: with doglitchweld=False, also put signs that say what each group of gates does and what the panel shows.
 
     The panel shows, from the top down, the bus, the PC and the registers r0 to r7, with their highest bit on the left.
     On its right side: read, write, the carry and, in the lower corner, start."""
@@ -159,30 +180,39 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
         if words not in (8, 16, 32, 64, 128, 256, 512) or words > most:
             raise ValueError(f"{name} must be a power of 2 from 8 to {most}, got {words}")
     c = _Circuit()
+    c.group("START", "control", "stops what was running, puts the\nPC and r0 to 0, and starts")  # its gates come last
 
     # ---- Bus and registers -----------------------------------------------------------------------------------------
-    c.group()
+    c.group("BUS", "register", "what it had a tick ago, and each\nbit as it is and inverted", _BITS)
     bus = c.row("or", color="FF00FF")
     late_bus = c.row("or", bus)
-    read, write, fetch = (c.gate("or") for _ in range(3))
+    read, write = c.gate("or"), c.gate("or")
     lines = c.lines(bus)
-    registers = [c.build(register, _BITS) for _ in range(8)]  # each one: its bits, as [output, held, _, input], write
-    for bits, _, _ in registers:                              # and output
-        connect(bus, bits[:, 3])
-        connect(bits[:, 0], bus)
-    r0_up = c.build(counter, _BITS, precreated_swxors=registers[0][0][:, 1])[1]
-    r0_down = c.build(counter_decrement, _BITS, precreated_swxors=registers[0][0][:, 1])[1]
+    registers = []  # each one: its bits, as [output, held, _, input], write and output
+    for k in range(8):
+        text = "its bits are on the panel. These\ngates read and change them"
+        if k == 0:
+            text = "the pointer of the stack. Its bits\nare on the panel"
+        registers.append(c.build(f"r{k}", "register", text, register, _BITS))
+        connect(bus, registers[k][0][:, 3])
+        connect(registers[k][0][:, 0], bus)
+    r0_up = c.build("r0 + 1", "register", "after a PUSH or a CALL", counter, _BITS,
+                    precreated_swxors=registers[0][0][:, 1])[1]
+    r0_down = c.build("r0 - 1", "register", "before a POP or a RET", counter_decrement, _BITS,
+                      precreated_swxors=registers[0][0][:, 1])[1]
     # The PC in two parts, as a jump only changes the lower 12 bits. Its input is the late bus: when it is known that a
     # word is a jump, the word has already left the bus
-    pc_low, pc_high = c.build(register, 12), c.build(register, 4)
+    pc_low = c.build("PC", "register", "where the next instruction is. Its\nbits are on the panel", register, 12)
+    pc_high = c.build("PC 12-15", "register", "its 4 higher bits, that a jump to\na label doesn't change", register, 4)
     connect(late_bus, [*pc_low[0][:, 3], *pc_high[0][:, 3]])
     connect([*pc_low[0][:, 0], *pc_high[0][:, 0]], bus)
     pc = concatenate([pc_low[0][:, 1], pc_high[0][:, 1]])
-    pc_up = c.build(counter, _BITS, precreated_swxors=pc)[1]
+    pc_up = c.build("PC + 1", "register", "after it reads each word of the\nprogram", counter, _BITS,
+                    precreated_swxors=pc)[1]
 
     # ---- Fetch -----------------------------------------------------------------------------------------------------
-    c.group()
-    running = c.gate("nor")
+    c.group("FETCH", "control", "reads the word that the PC points\nto, which is the next instruction")
+    fetch, running = c.gate("or"), c.gate("nor")
 
     def then_fetch(gate):
         """The next instruction starts a tick after this gate."""
@@ -190,8 +220,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
 
     tram, done = None, None
     if tram_words:
-        tram = c.build(timer_ram_multiclient, _BITS, tram_words, 1)
+        tram = c.build(f"TRAM {TRAM:#06x}", "memory", "timer memory: its words go round\nin Timers, one behind another",
+                       timer_ram_multiclient, _BITS, tram_words, 1)
         done = _tram_port(c, tram, bus, late_bus, read, write)
+        c.group("FETCH")
 
     def answer(token):
         """A tick after the address was on the bus, a gate asks whether its device has finished. Returns the gates that
@@ -216,20 +248,25 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
         """On at tick 8 if the word has that instruction, and the other gates are on."""
         return c.gate("and", decode, _chosen(lines[12:], op, range(4)), *others)
 
-    ir, ir_write = c.build(register, 12, OE=False)
+    ir, ir_write = c.build("IR", "control", "keeps the word of the instruction\nwhile its parts are used", register, 12,
+                           OE=False)
     connect(bus[:12], ir[:, 2])
     connect(on_bus, ir_write)
     ir = ir[:, 0]                                                        # 9
 
     # Register A, for the instructions that may use it, on the bus at 11
+    c.group("REGISTERS A AND B", "control", "put on the bus the registers that\nthe instruction reads")
     read_a = c.row("and", lines[14, 1], count=8)                         # 8
     decoder(None, 8, precreated_inputs_binary=lines[5:8], precreated_outputs=read_a, precreated_output_enable=decode)
     # The value, on the bus at 12, for the ones that take it: register B, or a number of the word...
+    c.group("NUMBER", "control", "puts on the bus the number of the\ninstruction, if it has one")
     takes_value = c.gate("nand", lines[13, 1], lines[12, 1])             # 8
+    c.group("REGISTERS A AND B")
     read_b = c.row("and", lines[11, 1], count=8)                         # 8
     decoder(None, 8, precreated_inputs_binary=lines[:3], precreated_outputs=read_b, precreated_output_enable=decode)
     for k, (_, _, output) in enumerate(registers):
         connect([read_a[k], c.gate("and", read_b[k], takes_value)], output)
+    c.group("NUMBER")
     decoded = c.gate("or", decode)                                       # 8
     value_next = c.gate("and", decoded, takes_value)                     # 9
     number = c.row("and", ir[:11], c.gate("nor", ir[11]), count=11)      # 11
@@ -238,16 +275,14 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     connect(c.after(c.gate("and", decode, lines[14, 0], lines[15, 1]), 2), number[8:])
     connect(number, bus[:11])
     # ...along with the higher bits that EXT left, if it was the instruction before
-    extra, extra_write, extra_output = c.build(register, 12)
+    extra, extra_write, extra_output = c.build("LONG NUMBER", "control", "the 12 bits that EXT leaves for the\n"
+                                               "next instruction", register, 12)
     connect(bus[:12], extra[:, 3])
     connect(extra[:, 0], bus[4:])
     connect([on_bus, bus[15], bus[13], bus[12]], _and(extra_write))      # 7: EXT, or a jump, which doesn't use it
-    pending = c.gate("xor")
-    connect(pending, pending)
-    connect([pending, value_next], _and(extra_output))                   # 10
-    connect(c.after(extra_output, 1), pending)
 
     # Register D, which takes what is on the bus while this is on
+    c.group("REGISTER D", "control", "chooses the register that takes\nwhat is on the bus")
     to_register = c.gate("or")
     write_d = [_and(r[1]) for r in registers]
     decoder(None, 8, precreated_inputs_binary=c.lines(ir[8:11]), precreated_outputs=write_d,
@@ -255,23 +290,26 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
 
     # ---- Adder -----------------------------------------------------------------------------------------------------
     # Its paths take the same time, so what goes in for a tick comes out for a tick, 5 later: it needs no registers
-    adder = c.build(cla_1tick, _BITS)
+    adder = c.build("ADDER", "adder", "adds the bus and what it had a\ntick ago, or subtracts them", cla_1tick,
+                    _BITS)
     connect(late_bus, adder[0])                                          # 13: register A
     connect(bus, adder[1])                                               # 13: the value
     connect(adder[8], bus)                                               # 19
     subtract, adder_output = adder[9], adder[10]
-    [[carry, _, carry_input]], carry_write = c.build(register, 1, OE=False)
+    text = "the carry of the last ADD, or the\nborrow of the last SUB"
+    [[carry, _, carry_input]], carry_write = c.build("C", "register", text, register, 1, OE=False)
     connect(adder[6][-1], carry_input)                                   # 17
 
     # ---- Threads ---------------------------------------------------------------------------------------------------
-    c.group()
     ram_bit = bus[int(math.log2(RAM))]  # with r0 on the bus, makes its address
     r0_output, to_pc = registers[0][2], [pc_low[1], pc_high[1]]
 
+    c.group("MOVE AND SET", "instruction", "copy a register, or a number, to a\nregister")
     move = instruction(MOVE)
     then_fetch(move)                                                     # 9
     connect(c.after(move, 3), to_register)                               # 12
 
+    c.group("ADD AND SUB", "instruction", "send two numbers to the adder,\nand the result to register D")
     arithmetic = c.gate("and", decode, lines[15, 0], lines[14, 1], lines[13, 0])  # ADD and SUB
     sums = c.after(arithmetic, 5)
     then_fetch(sums)                                                     # 14
@@ -283,6 +321,7 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     connect([minus, minus_later], subtract)                              # 12 and 13: it reaches several places
     connect(c.after(minus_later, 4), carry_input)                        # 17: C is a borrow
 
+    c.group("LOAD", "instruction", "reads any address, and the word\ngoes to register D")
     loads = c.after(instruction(LOAD), 3)
     connect(loads, read)                                                 # 12
     arrives = answer(c.after(loads, 2))                                  # 14
@@ -290,17 +329,20 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
         then_fetch(gate)                                                 # 15
     connect(c.gate("or", *arrives), to_register)                         # 16
 
+    c.group("STORE", "instruction", "register A goes to any address,\nalso to the ones of the screen")
     stores = c.after(instruction(STORE), 3)
     connect(stores, write)                                               # 12
     for gate in answer(c.after(stores, 2)):                              # 14
         then_fetch(gate)                                                 # 15
 
+    c.group("PUSH", "instruction", "a register, or a number, goes to\nthe stack, and r0 goes up")
     push = c.after(instruction(PUSH), 2)
     connect(push, [r0_output, r0_up])                                    # 11: r0 on the bus at 13, when it changes
     push = c.after(push, 1)
     then_fetch(push)                                                     # 12
     connect(c.after(push, 1), [ram_bit, write])                          # 13
 
+    c.group("POP AND RET", "instruction", "r0 goes down, and the stack gives\nback a register, or the PC")
     pop = instruction(POP)  # and RET, which has bit 11 on
     connect(pop, r0_down)                                                # 9: r0 changes at 11
     pop = c.after(pop, 2)
@@ -311,6 +353,7 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     connect(c.after(pop, 5), to_register)                                # 17
     connect(c.after(instruction(POP, lines[11, 1]), 10), to_pc)          # 19
 
+    c.group("CALL", "instruction", "the PC goes to the stack, to come\nback later, and takes an address")
     call = c.after(instruction(CALL), 3)
     connect(call, [pc_low[2], pc_high[2]])                               # 12: the PC on the bus at 14
     call = c.after(call, 1)
@@ -319,22 +362,27 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     connect(call, to_pc)                                                 # 14: the value, on the late bus at 13
     connect(c.after(call, 1), [ram_bit, write])                          # 15
 
+    c.group("JUMP AND JC", "instruction", "the PC takes an address. JC does\nit only if C is on")
     connect(c.after(instruction(GOTO), 5), to_pc)                        # 14
 
-    ext = instruction(EXT)
-    connect(ext, pending)                                                # 9
-    then_fetch(ext)                                                      # 9
-
     # The jumps don't wait for the lines of the word: they are known by the bits that are on (see assembler.py)
+    c.group("JUMP AND JC")
     jump = c.gate("and", on_bus, bus[12:])                               # 7
     jump_if = c.gate("and", on_bus, bus[12:15], carry)                   # 7
     connect([jump, jump_if], pc_low[1])                                  # 8
     then_fetch(c.after(instruction(JC, c.gate("nor", carry)), 1))        # 10
     then_fetch(c.after(pc_low[1], 1))  # 2 ticks after the PC is written: its new value is ready then
 
+    c.group("EXT", "instruction", "leaves the higher bits of a number\nfor the next instruction")
+    ext, pending = instruction(EXT), c.gate("xor")
+    connect(pending, pending)
+    connect(ext, pending)                                                # 9
+    then_fetch(ext)                                                      # 9
+    connect([pending, value_next], _and(extra_output))                   # 10, in the next one
+    connect(c.after(extra_output, 1), pending)
+
     # ---- Memories --------------------------------------------------------------------------------------------------
     _rom(c, program.words, bus, read)
-    ram = _ram(c, ram_words, bus, late_bus, read, write)
     shown, screen_parts = None, []
     if screen:
         apart = Blueprint()
@@ -342,9 +390,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
                                       doglitchweld=doglitchweld, switches=False)
         screen_parts = apart.bodies[0].childs
         _screen_port(c, shown, bus, late_bus, write)
+    ram = _ram(c, ram_words, bus, late_bus, read, write)
 
     # ---- Start -----------------------------------------------------------------------------------------------------
-    c.group()
+    c.group("START")
     start = c.gate("or", color="FFFFFF")
     ready = c.gate("nor", start, c.after(start, 1))
     pulse = c.gate("and", start, ready)
@@ -365,10 +414,12 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
 
     # ---- Places ----------------------------------------------------------------------------------------------------
     held_bits = [list(bits[:, 1]) for bits, _, _ in registers]
-    rows = [(bus, "FF00FF", "A000A0"), (pc, "FFFF00", "A0A000"), *((bits, "0000FF", "0000A0") for bits in held_bits)]
-    side = [(read, "00FF00"), (write, "FF0000"), (carry, "FF8000")]
-    button = _place(c, pos, rows, side, start, shown, screen_parts, doglitchweld, switches)
-    parts = [part for group in c.groups for part in group] + screen_parts + ([button] if button else [])
+    parts = [part for group in c.groups for part in group.parts] + screen_parts
+    rows = [("BUS", bus, "FF00FF", "A000A0"), ("PC", pc, "FFFF00", "A0A000"),
+            *((f"r{k}", bits, "0000FF", "0000A0") for k, bits in enumerate(held_bits))]
+    side = [("READ", read, "00FF00"), ("WRITE", write, "FF0000"), ("C", carry, "FF8000")]
+    button, signs = _place(c, pos, rows, side, start, shown, screen_parts, doglitchweld, switches, labels)
+    parts += [button] * bool(button) + signs
     bp.add(parts)
     return VonNeumannCPU(program, start, button, bus, late_bus, read, write, fetch, held_bits, list(pc), carry, ram,
                          tram, shown, parts)
@@ -412,7 +463,8 @@ def _rom(c, words, bus, read):
         bank = [(n, word) for n, word in enumerate(words[first:first + _BANK], first) if word]
         if not bank:
             continue
-        c.group()
+        c.group(f"ROM {ROM | first:#06x}", "memory", "the program: each word is a gate\nthat turns on the bits it has",
+                _BITS)
         lines, reads = c.lines([bus[bit] for bit in address]), c.gate("or", read)           # 1
         out = array(c.row("or", color="0000FF"), dtype=object)
         for n, word in bank:
@@ -426,14 +478,15 @@ def _ram(c, words, bus, late_bus, read, write):
     word it reads the one that was there, and the bits that differ from it are the ones to change: that takes an XOR per
     column, instead of one more gate per bit. The old word gets to the bus too, in a tick when nobody uses it."""
     address = [*range(int(math.log2(words))), *range(12, 16)]
-    c.group()
+    c.group("RAM ACCESS", "memory", "chooses the word to read or to\nchange, and what to change in it", _BITS)
     lines = c.lines([bus[bit] for bit in address])                                          # 1
     asked, writes = c.gate("or", read, write), c.gate("or", write)                          # 1
     late_lines = array([[c.after(line, 2) for line in pair] for pair in lines[:-4]], dtype=object)          # 3
     change = c.after(c.gate("and", writes, _chosen(lines[-4:], RAM, range(12, 16))), 1)     # 3
     data = [c.after(bit, 3) for bit in late_bus]                                            # 3: what is to be stored
     differ = c.row("xor", data)                                                             # 4
-    grid, cells = c.group(3 * _BITS), []
+    grid, cells = c.group(f"RAM {RAM:#06x}", "memory", "a row per word: 16 gates keep it,\n16 read it and 16 change it",
+                          3 * _BITS), []
     for n in range(words):
         cell = c.row("xor", color="0000FF")
         connect(cell, cell)
@@ -442,7 +495,7 @@ def _ram(c, words, bus, late_bus, read, write):
         connect(out, bus)                                                                   # 4
         connect(out, differ)                                                                # 4
         connect(c.row("and", differ), cell)                                                 # 5, and the cell at 6
-    c.group()
+    c.group("RAM ACCESS")
     outs, flips = ([grid[(3 * n + k) * _BITS:][:_BITS] for n in range(words)] for k in (1, 2))
     for n in range(words):
         connect(c.gate("and", asked, _chosen(lines, RAM | n, address)), outs[n])            # 2
@@ -454,14 +507,15 @@ def _screen_port(c, screen, bus, late_bus, write):
     """Keeps every word that is stored and its address for the screen, which needs them for a few ticks, and turns its
     `write` on if they are for it."""
     bits = len(screen.index_input)
-    kept, keep = c.build(register, 8 + bits, OE=False)
+    text = "keeps the character and its place\nwhile the screen draws it"
+    kept, keep = c.build(f"SCREEN {SCREEN:#06x}", "memory", text, register, 8 + bits, OE=False)
     connect([*late_bus[:8], *bus[:bits]], kept[:, 2])                                       # 1
     connect(write, keep)                                                                    # 1, and it has them at 3
     connect(kept[:8, 0], screen.char_input[:, 0])
     connect(kept[:8, 0], screen.char_input[:, 1])
     connect(kept[8:, 0], screen.index_input[:, 0])
     connect(kept[8:, 0], screen.index_input[:, 1])
-    c.group()
+    c.group("SCREEN ACCESS", "memory", "turns on the E of the screen when\nsomething is stored there")
     lines = c.lines(bus[12:])                                                               # 1
     chosen = c.gate("and", c.gate("or", write), _chosen(lines, SCREEN, range(12, 16)))      # 2
     connect(c.after(chosen, 1), screen.write)                                               # 4
@@ -472,7 +526,7 @@ def _tram_port(c, tram, bus, late_bus, read, write):
     it has finished, 3 ticks before the word that it read is on the bus."""
     client = tram[3][0]
     data, address, request, done, out, output = (client[k] for k in (7, 8, 9, 11, 12, 13))
-    c.group()
+    c.group("TRAM ACCESS", "memory", "gives it the address and the word,\nand says what to do with them")
     chosen, asked = c.gate("or", bus[int(math.log2(TRAM))]), c.gate("or", read, write)      # 1
     # Only the addresses that are for it: the CPU can ask for two in a row, and a register takes 3 ticks to change
     connect(late_bus[:len(address[0])], address[0][:, 2])
@@ -492,16 +546,16 @@ def _tram_port(c, tram, bus, late_bus, read, write):
 # Places
 # ---------------------------------------------------------------------------
 
-def _place(c, pos, rows, side, start, screen, screen_parts, doglitchweld, switches):
+def _place(c, pos, rows, side, start, screen, screen_parts, doglitchweld, switches, labels):
     """Puts every part in its place: the bits to look at on the panel, the screen over it, and the rest behind. Returns
-    the button, if there is one.
+    the button, if there is one, and the signs.
 
-    rows: from the top down, the bits of each one and its two colors, which take turns every 4 bits.
-    side: the gates on their right, also from the top down, each one with its color."""
+    rows: from the top down, the name of each one, its bits and their two colors, which take turns every 4 bits.
+    side: the gates on their right, also from the top down: name, gate and color."""
     height, middle = len(rows), pos + (_BITS // 2, 0, 0)
     panel = [(gate, colors[bit // 4 % 2], (_BITS - 1 - bit, 0, height - 1 - k))
-             for k, (bits, *colors) in enumerate(rows) for bit, gate in enumerate(bits)]
-    panel += [(gate, color, (_BITS, 0, height - 1 - k)) for k, (gate, color) in enumerate(side)]
+             for k, (_, bits, *colors) in enumerate(rows) for bit, gate in enumerate(bits)]
+    panel += [(gate, color, (_BITS, 0, height - 1 - k)) for k, (_, gate, color) in enumerate(side)]
     for gate, color, place in panel:
         gate.pos, gate.color = pos + place, color
         gate.rotate("south", "up")  # its face towards the player
@@ -518,25 +572,56 @@ def _place(c, pos, rows, side, start, screen, screen_parts, doglitchweld, switch
             part.pos = part.pos + move
 
     outside = {id(start), *(id(gate) for gate, _, _ in panel)}
-    rest = [[part for part in parts if id(part) not in outside] for parts in c.groups]
+    for group in c.groups:
+        group.parts = [part for part in group.parts if id(part) not in outside]
     if doglitchweld:
-        for part in (part for parts in rest for part in parts):
+        for part in (part for group in c.groups for part in group.parts):
             part.pos = middle + (0, 1, height // 2)
             part.rotate("up", "right")  # as they are by default: the Timers, 2 blocks long, stand up
-    else:
-        _spread([parts for parts in rest if parts],
-                Pos(pos.x, max([pos.y, *(part.pos.y for part in screen_parts)]) + 4, pos.z))
-    return button
+        return button, []
+
+    back = max([pos.y, *(part.pos.y for part in screen_parts)])  # a gate fills the block in front of its position
+    signs = _spread([group for group in c.groups if group.parts],
+                    Pos(middle.x - _GROUND_WIDTH // 2, back + 10, pos.z))  # with room to stand before the first row
+    names = [(name, color, -3, height - 1 - k) for k, (name, _, color, _) in enumerate(rows)]
+    names += [(name, color, _BITS + 1, height - 1 - k) for k, (name, _, color) in enumerate(side)]
+    for name, color, x, z in [*names, ("START", "FFFFFF", _BITS + 1, 0)]:
+        # A sign is as tall as two rows and as two lines of its text: an empty line takes the name to one of them
+        signs.append(SmallDigitalSign(pos + (x, 1, z - z % 2), _KINDS["register"] if color == "0000FF" else color,
+                                      name + "\n" if z % 2 else "\n" + name))
+    if screen:
+        # On the back of its logic, to be read from the back: what is on the ground is there
+        corner = min(part.pos.x for part in screen_parts) + _SIGN_WIDTH, back, pos.z + height
+        signs += _signs(corner, "memory", "SCREEN", "each dot is a sign, and 2 gates\nthat keep it on or off", xaxis=-1,
+                        zaxis=2)
+    return button, signs if labels else []
 
 
-def _spread(groups, corner, width=80):
-    """Puts groups of parts on the ground, side by side in rows, from a corner to the back and to the right."""
+def _spread(groups, corner):
+    """Puts groups of parts on the ground, in rows from a corner to the right and to the back, by their kinds. Returns
+    their signs, which stand right in front of each group."""
+    kinds, signs, last = list(_KINDS), [], None
     x = y = deep = 0
-    for parts in groups:
-        low = [min(getattr(part.pos, axis) for part in parts) for axis in "xyz"]
-        wide, long = (max(getattr(part.pos, axis) for part in parts) - least + 3 for axis, least in zip("xy", low))
-        if x and x + wide > width:
-            x, y, deep = 0, y + deep, 0
-        for part in parts:
+    for group in sorted(groups, key=lambda group: kinds.index(group.kind)):
+        if group.columns:
+            for k, part in enumerate(group.parts):
+                part.pos = Pos(k % group.columns, k // group.columns, 0)
+        low, high = ([limit(getattr(part.pos, axis) for part in group.parts) for axis in "xyz"] for limit in (min, max))
+        # Its front is what is right behind the sign: a gate of the adder sticks out, but farther to the right
+        low[1] = min(part.pos.y for part in group.parts if part.pos.x < low[0] + _SIGN_WIDTH)
+        wide, long = max(high[0] - low[0] + 1, _SIGN_WIDTH), high[1] - low[1] + 1
+        if x and (group.kind not in (last, "adder") or x + wide > _GROUND_WIDTH):
+            x, y, deep = 0, y + deep + 5, 0  # its sign, and 4 blocks to walk
+        for part in group.parts:
             part.pos = part.pos + (corner.x + x - low[0], corner.y + y - low[1], corner.z - low[2])
-        x, deep = x + wide, max(deep, long)
+        signs += _signs(corner + (x, y - 1, 0), group.kind, group.title, group.text)
+        x, deep, last = x + wide + 3, max(deep, long), group.kind
+    return signs
+
+
+def _signs(pos, kind, title, text, **axes):
+    """Two signs in one spot: a title in the normal font and, under it, up to two lines of text in the small one. An
+    empty line raises the first one and lowers the second one, which gets that font because of the blanks at its end:
+    they make it too wide for the normal one."""
+    return [LargeDigitalSign(pos, _KINDS[kind], title + "\n", **axes),
+            LargeDigitalSign(pos, _KINDS[kind], "\n" + text + _blanks(500), **axes)]

@@ -8,10 +8,18 @@ from collections import Counter
 
 from demo_cpu import HELLO, TEST, number, wrong_characters
 from src.sm_blueprint_lib import *
+from src.sm_blueprint_lib.sign_grid import PX_BLOCKS
 from src.sm_blueprint_lib.assembler import (ADD, CALL, EXT, GOTO, JC, JUMP, LOAD, MOVE, POP, PUSH, STORE, SUB, _TICKS)
 from test_sign_character_screen import cells_of, mounted
 from builtins import id  # the library's * import hides it with a module
 
+SIGNS = SmallDigitalSign, LargeDigitalSign
+# Widths of the characters of the labels, in px of the font of the signs (Noto Sans Medium at 48 px per em)
+WIDTHS = {" ": 12, ".": 13, ",": 13, ":": 13, "'": 11, "+": 27, "-": 15, **dict.fromkeys("0123456789", 27)}
+WIDTHS |= zip("abcdefghijklmnopqrstuvwxyz",
+              (28, 30, 24, 30, 27, 17, 30, 30, 13, 13, 27, 13, 46, 30, 29, 30, 30, 20, 23, 18, 30, 25, 39, 26, 25, 23))
+WIDTHS |= zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+              (31, 31, 30, 35, 27, 25, 35, 36, 17, 14, 30, 26, 44, 37, 38, 29, 38, 30, 26, 27, 35, 30, 45, 29, 28, 28))
 FAILED = []
 
 
@@ -427,7 +435,7 @@ def test_layout():
         cpu = quiet(von_neumann_cpu, bp, HELLO, **options)
         parts, pos = bp.bodies[0].childs, check_pos(options.get("pos", (0, 0, 0)))
         check(sorted(map(id, parts)) == sorted(map(id, cpu.parts)), f"{label}: `parts` has what it added")
-        filled = Counter(cell for part in parts if not isinstance(part, SmallDigitalSign) for cell in cells_of(part))
+        filled = Counter(cell for part in parts if not isinstance(part, SIGNS) for cell in cells_of(part))
         rows = [cpu.bus, cpu.pc, *cpu.registers]
         for z, bits in enumerate(reversed(rows)):
             places = [{(pos.x + 15 - bit, pos.y, pos.z + z)} for bit in range(16)]
@@ -452,6 +460,77 @@ def test_layout():
             check(not cpu.start_button and not any(isinstance(part, Button) for part in parts), f"{label}: a button")
 
 
+def room(sign, lines, font):
+    """The px that are left between some lines of text and the nearest side of their sign. The game centers them without
+    counting their blanks, which so take them to the right."""
+    left = max(sum(WIDTHS[char] for char in line if char != " ") for line in lines) / 2
+    right = max(sum(WIDTHS[char] for char in line) for line in lines) - left
+    return sign._box.x / 2 / PX_BLOCKS[font] - max(left, right)
+
+
+def test_labels():
+    """With the logic on the ground, each group of gates has a sign right in front of it, with a title and a text that
+    fit in it, and each row of the panel has its name beside it."""
+    titles = ["START", "FETCH", "IR", "REGISTERS A AND B", "NUMBER", "LONG NUMBER", "REGISTER D", "MOVE AND SET",
+              "ADD AND SUB", "LOAD", "STORE", "PUSH", "POP AND RET", "CALL", "JUMP AND JC", "EXT", "BUS",
+              *(f"r{k}" for k in range(8)), "r0 + 1", "r0 - 1", "PC", "PC 12-15", "PC + 1", "C", "ROM 0x0000",
+              "RAM ACCESS", "RAM 0x1000", "ADDER"]
+    tram, screen = ["TRAM 0x8000", "TRAM ACCESS"], ["SCREEN 0x2000", "SCREEN ACCESS", "SCREEN"]
+    for source, options, more in ((HELLO, {}, tram + screen),
+                                  (HELLO, {"screen": None, "tram_words": 0, "ram_words": 8}, []),
+                                  (HELLO, {"screen": (20, 4), "tram_words": 512, "ram_words": 128, "pos": (3, 5, 2)},
+                                   tram + screen),
+                                  (".word 1\n" * 300, {"screen": None}, [*tram, "ROM 0x0080", "ROM 0x0100"])):
+        label, bp, pos = str(options), Blueprint(), check_pos(options.get("pos", (0, 0, 0)))
+        cpu = quiet(von_neumann_cpu, bp, source, doglitchweld=False, **options)
+        parts = bp.bodies[0].childs
+        filled = {cell for part in parts if not isinstance(part, SIGNS) for cell in cells_of(part)}
+        large = [part for part in parts if isinstance(part, LargeDigitalSign)]
+        check(sorted(sign.text.strip() for sign in large[::2]) == sorted(titles + more),
+              f"{label}: titles {[sign.text.strip() for sign in large[::2]]}")
+        taken, front = set(), {}
+        for title, text in zip(large[::2], large[1::2]):
+            cells, name = cells_of(title), title.text.strip()
+            check(cells == cells_of(text) and not cells & (filled | taken), f"{label}: {name} is over something")
+            taken |= cells
+            behind = -1 if name == "SCREEN" else 1  # that one is to be read from the back
+            check(title.zaxis == text.zaxis == (2 if name == "SCREEN" else -2), f"{label}: {name} faces the other way")
+            check(any((x, y + behind, z) in filled for x, y, z in cells), f"{label}: {name} doesn't touch its gates")
+            lines = text.text.strip().split("\n")
+            check(title.text == name + "\n" and room(title, [name], "normal") > 5, f"{label}: the title {name}")
+            check(text.text.startswith("\n") and len(lines) < 3 and room(text, lines, "small") > 5, f"{label}: {lines}")
+            check(len(text.text) - len(text.text.rstrip()) > 9, f"{label}: the text of {name} gets the normal font")
+            if name != "SCREEN":
+                front.setdefault(min(cells)[1], []).append((min(cells)[0], name))
+
+        # Whose each gate is: of the last sign to its left, in the row right in front of it
+        gates = Counter()
+        for part in parts:
+            x, y, _ = min(cells_of(part))
+            if y > min(front) and not isinstance(part, SIGNS):
+                row = front[max(place for place in front if place < y)]
+                gates[max((place, name) for place, name in row if place <= x)[1]] += 1
+        want = {**{f"r{k}": 3 * 16 + 2 for k in range(8)}, "PC": 3 * 12 + 2, "PC 12-15": 3 * 4 + 2, "C": 3,
+                "MOVE AND SET": 2, "PUSH": 4, "RAM 0x1000": 48 * len(cpu.ram)}
+        check(all(gates[name] == count for name, count in want.items()), f"{label}: gates {gates}")
+        check(len(gates) == len(titles + more) - ("SCREEN" in more), f"{label}: a sign without gates")
+
+        names = {part.text.strip(): part for part in parts  # those of the screen are higher
+                 if isinstance(part, SmallDigitalSign) and part.pos.z < pos.z + 10}
+        rows = {"BUS": (-3, 9), "PC": (-3, 8), **{f"r{k}": (-3, 7 - k) for k in range(8)}, "READ": (17, 9),
+                "WRITE": (17, 8), "C": (17, 7), "START": (17, 0)}
+        check(names.keys() == rows.keys(), f"{label}: names of the panel {list(names)}")
+        for name, (x, z) in rows.items():
+            place = min(cells_of(names[name]))
+            check(place == (pos.x + x, pos.y, pos.z + z - z % 2), f"{label}: the sign of {name} is at {place}")
+            check(names[name].text == (name + "\n" if z % 2 else "\n" + name), f"{label}: {name} is beside another row")
+            check(room(names[name], [name], "normal") > 5, f"{label}: {name} doesn't fit")
+
+        plain = Blueprint()
+        quiet(von_neumann_cpu, plain, source, doglitchweld=False, labels=False, **options)
+        check(len(plain.bodies[0].childs) == len(parts) - len(large) - len(names), f"{label}: signs without labels")
+
+
 def test_limits():
     """Sizes that it doesn't have give an error, and the largest program doesn't pass the connections of a gate."""
     for options in ({"ram_words": 20}, {"ram_words": 4}, {"ram_words": 256}, {"tram_words": 1024}, {"tram_words": 4}):
@@ -474,7 +553,7 @@ def test_limits():
 
 if __name__ == "__main__":
     for test in (test_words, test_emulator, test_programs, test_random, test_start, test_timer_memory, test_devices,
-                 test_layout, test_limits):
+                 test_layout, test_labels, test_limits):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")
