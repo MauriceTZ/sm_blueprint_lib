@@ -236,7 +236,7 @@ Those are the fewest signs that can show any of those characters anywhere, and t
 | `0x1000` | `RAM` | 8 to 128 words, with 48 gates each. The stack is here, and `r0` is its pointer |
 | `0x2000` | `SCREEN` | a `sign_character_screen`: storing a code in an address shows that character in its position |
 | `0x3000` to `0x7000` | | free, for other devices |
-| `0x8000` | `TRAM` | 8 to 512 words in a `timer_ram_multiclient`, in about 200 parts. The CPU waits for each one |
+| `0x8000` | `TRAM` | 8 to 512 words in a `timer_ram_multiclient`, in about 200 parts. The CPU waits for each one. With a cache, up to 16384 words |
 
 ```python
 cpu = sm.von_neumann_cpu(bp, """
@@ -271,6 +271,8 @@ It starts with the button on the white gate of the panel, or with anything conne
 
 An address or a value can be a number, a label, a register, or a number and a register (`SCREEN+r2`), if the number ends in 4 zeros in binary. A number that doesn't fit in the instruction takes another word and 9 ticks more: from 32 on in `ADD`, `SUB` and `STORE`, 256 in `SET` and `LOAD`, and 2048 in `PUSH` and `CALL`. The names of `parser_ai.py` also work (`READROM`, `WRITERAM`, `READTRAM`, `PUTCHAR`...), and mean `LOAD` or `STORE` with the start of a device added. The rest of the syntax and the code of each instruction are at the top of `assembler.py`.
 
+`cache=(4, 8)` puts a RAM in front of the timer memory that keeps the pages in use: here 4, of 8 words each. It works as `timer_ram_cached`: a page table says which page is in each place of the cache, and second chance chooses the one that goes when another one is needed. A word that is there takes just a tick more than from the RAM, so programs can also run from the timer memory. In one of 256 words, eight small programs with their data in it took 241 to 267 ticks per instruction without a cache, and 15 to 21 with this one; from the RAM, 12 to 13. It takes 2500 parts more, and `tram_words` can then be up to 2048 pages: 16384 words with pages of 8. The CPU waits for a page that isn't there for half as many ticks as pages the timer memory has, on average, and some 25 more. A CPU that was just placed has pages 0 to 3 there, so in its page table a row with all its gates off is the page with that same number.
+
 `sm.CpuEmulator(sm.assemble(source))` runs a program without the game: `run()` it and look at its `registers`, its `ram` or its `text()`, what the screen shows.
 
 To add a device, `select_device` gives two gates that turn on when the CPU reads or stores in 4096 addresses of your choice:
@@ -292,7 +294,7 @@ sm.connect(writes, write)
 
 bp.add(ands, late)
 ```
-`python demo_cpu.py` builds the program of `parser_ai.py` and another one that tries each part of the CPU, or your own one: `python demo_cpu.py program.asm` (`--help` shows its options). `python test_cpu.py` runs those and random programs in a simulation of the circuit, and compares them with the emulator.
+`python demo_cpu.py` builds the program of `parser_ai.py` and another one that tries each part of the CPU, or your own one: `python demo_cpu.py program.asm` (`--help` shows its options, such as `--cache 4x8`). `python test_cpu.py` runs those and random programs in a simulation of the circuit, and compares them with the emulator.
 
 #### Industrial Components
 ```python
