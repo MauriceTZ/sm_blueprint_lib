@@ -72,8 +72,10 @@ def timer_ram_multiclient(bp: Blueprint, bit_length: int, num_address: int, num_
         connect(comparator, comparator_read)
         connect(rw_inv[0], comparator_write)
         connect(rw_inv[1], comparator_read)
-        connect(post_rw[0][1, 0], comparator_write)
-        connect(post_rw[0][1, 0], comparator_read)
+        # A tick later, as rw_inv is: if not, a read that comes when the clock is at its address is taken as a write
+        pending = LogicGate(cpos+(bit_length+1+get_bits_required(num_address)+3, 4, 0), "000000", 1)
+        connect(post_rw[0][1, 0], pending)
+        connect(pending, (comparator_write, comparator_read))
         connect(comparator_write, timer_read_write_enable)
         connect(comparator_write, data[2])
         connect(data[0][:, 0], timers[:, 2])
@@ -87,7 +89,7 @@ def timer_ram_multiclient(bp: Blueprint, bit_length: int, num_address: int, num_
         connect(timers_readers, data[0][:, 3])
         connect(data[0][:, 1], data_out)
         connect(data_out_enable, data_out)
-        bp.add(comparator, comparator_write, comparator_read, rw_inv,
+        bp.add(comparator, comparator_write, comparator_read, rw_inv, pending,
                timers_readers, timers_readers_enable, timers_readers_buffer,
                operation_completed, operation_completed_buffer, data_out, data_out_enable)
         clients.append([comparator, comparator_write, comparator_read, rw_inv,

@@ -189,6 +189,28 @@ The number of colors matters little (16 of them take 12% less than 64), so if a 
 
 `animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 
+#### Character screen of Timers
+`timer_character_screen` draws the 5x8 characters of `lcd_font.ttf` with Timers, since a Timer shows in its window the pulses that are going through it. A timer memory has the code of each character and never stops going round: at each tick the code of one position goes through the character decoder, and the Timers of that position take a pulse in the pixels that are on. They still show it when their next turn comes.
+```python
+screen = sm.timer_character_screen(bp, ncols=16, nrows=2, monitor_ghosting=3)
+char_input, memory = screen[3], screen[5][3][0]
+# To write a character: its code (8 bits, bit 0 first) and, 2 ticks later, the rest
+sm.connect(code_bits, char_input)
+sm.connect(position_bits, memory[8][0][:, 2])  # 0 = top left, row by row
+sm.connect(write, [memory[7][1], memory[8][1], memory[9][1], memory[9][0][1, 2]])
+sm.connect(memory[11], done)  # it turns on when it's written: wait for it before the next one
+```
+`monitor_ghosting` is how many pulses a pixel shows at once. The window of a Timer has about 10 bars and each pulse lights one, so more pulses look more solid, but a character that changes takes that many turns to go away. A turn takes as many ticks as positions, up to the next power of 2.
+
+It takes fewer parts than the screen of signs. A pixel is a Timer and the gate before it, and it can't be less: a Timer takes one connection, and two Timers with the same input show the same, so each pixel needs a gate of its own. A sign doesn't show anything once its input is off, so it needs one more gate to remember it. The rest is shared by the whole screen, but for a gate per position, and `charset` leaves out the characters that you don't need and the pixels that no other one uses:
+
+| 16x2 characters | all 189 | ASCII |
+|---|---|---|
+| `timer_character_screen` | 2970 parts | 2550 parts |
+| `sign_character_screen`, without the module, the cursor and the switches | 4169 parts | 3622 parts |
+
+`python test_timer_character_screen.py` simulates writes and checks every pixel; `python demo_timer_screen.py` builds one with a switch that writes all the characters.
+
 #### Character screen of Digital Signs
 `sign_character_screen` builds a working screen that looks like an LCD 1602A module out of glitch-welded signs: the 5x8 characters of `lcd_font.ttf` (`sm.LCD_GLYPHS`, the HD44780U A02 set) drawn as a dot matrix with a blank pixel between characters. Each sign draws one pixel (or a few) as solid rectangles placed by blanks and line breaks, so all the texts line up, and an XOR memory cell of 2 gates drives it. Writes go through a shared character decoder, like in `timer_character_screen`.
 ```python
