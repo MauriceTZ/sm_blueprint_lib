@@ -249,6 +249,75 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen with tiny pixels to try in game (`--pixels large` for large ones, and `--help` for the rest of its options).
 
+#### CPU with its program in memory
+`von_neumann_cpu` builds a 16 bit CPU that reads its instructions from memory. `parser_ai.py` makes a thread of gates for each line of a program; here there is one for each type of instruction, and a longer program just takes one more gate per word. The program, the RAM, the timer memory and the screen share the same addresses, and the highest bits of each address choose the device:
+
+| address | device | |
+|---|---|---|
+| `0x0000` | `ROM` | the program, from address 0 on, and its data |
+| `0x1000` | `RAM` | 8 to 128 words, with 48 gates each. The stack is here, and `r0` is its pointer |
+| `0x2000` | `SCREEN` | a `sign_character_screen`: storing a code in an address shows that character in its position |
+| `0x3000` to `0x7000` | | free, for other devices |
+| `0x8000` | `TRAM` | 8 to 512 words in a `timer_ram_multiclient`, in about 200 parts. The CPU waits for each one. With a cache, up to 16384 words |
+
+```python
+cpu = sm.von_neumann_cpu(bp, """
+    SET r1, text        # the address of the text, which is in the memory like the program
+    SET r2, SCREEN      # and the one of the screen
+next:
+    LOAD r3, r1
+    SUB r3, 1, r4       # C turns on if it goes under 0, so if that was the 0 at the end of the text
+    JC end
+    STORE r3, r2
+    ADD r1, 1, r1
+    ADD r2, 1, r2
+    JUMP next
+end:
+    HALT
+.segment rom
+text: .asciiz "Hello"
+""", ram_words=32, tram_words=64, screen=(16, 2))
+```
+It starts with the button on the white gate of the panel, or with anything connected to `cpu.start`: a pulse of one tick is enough, and another one starts it again. The panel shows the bus (purple), the address of the next instruction (yellow) and the registers `r0` to `r7` (blue), with the highest bit on the left. The rest of the logic is glitch-welded behind it; `doglitchweld=False` puts it on the ground, a part per block, with signs that say what each group of gates does and what the panel shows (`labels=False` leaves them out). With the sizes of the example it takes 7400 parts, or 3200 without the screen.
+
+| instruction | what it does | ticks |
+|---|---|---|
+| `MOVE r1, r2` | `r2` = `r1` | 9 |
+| `SET r1, value` | `r1` = value | 9 |
+| `LOAD r1, address` and `STORE r1, address` | read a word from any device, or store it | 15 |
+| `ADD r1, r2, r3` and `SUB r1, r2, r3` | `r3` = `r1` + `r2`, or `r1` - `r2`. C turns on if it goes over 65535 or under 0, and off if not | 14 |
+| `PUSH r1` and `POP r1` | to the stack, and from it | 12 |
+| `CALL address` and `RET` | go to a subroutine, and come back | 16 and 21 |
+| `JUMP label` and `JC label` | go there, always or if C is on. `JUMP` also takes a register, and then it is 16 | 10 |
+| `HALT` | stop | |
+
+An address or a value can be a number, a label, a register, or a number and a register (`SCREEN+r2`), if the number ends in 4 zeros in binary. A number that doesn't fit in the instruction takes another word and 9 ticks more: from 32 on in `ADD`, `SUB` and `STORE`, 256 in `SET` and `LOAD`, and 2048 in `PUSH` and `CALL`. The names of `parser_ai.py` also work (`READROM`, `WRITERAM`, `READTRAM`, `PUTCHAR`...), and mean `LOAD` or `STORE` with the start of a device added. The rest of the syntax and the code of each instruction are at the top of `assembler.py`.
+
+`cache=(4, 8)` puts a RAM in front of the timer memory that keeps the pages in use: here 4, of 8 words each. It works as `timer_ram_cached`: a page table says which page is in each place of the cache, and second chance chooses the one that goes when another one is needed. A word that is there takes just a tick more than from the RAM, so programs can also run from the timer memory. In one of 256 words, eight small programs with their data in it took 241 to 267 ticks per instruction without a cache, and 15 to 21 with this one; from the RAM, 12 to 13. It takes 2500 parts more, and `tram_words` can then be up to 2048 pages: 16384 words with pages of 8. The CPU waits for a page that isn't there for half as many ticks as pages the timer memory has, on average, and some 25 more. A CPU that was just placed has pages 0 to 3 there, so in its page table a row with all its gates off is the page with that same number.
+
+`sm.CpuEmulator(sm.assemble(source))` runs a program without the game: `run()` it and look at its `registers`, its `ram` or its `text()`, what the screen shows.
+
+To add a device, `select_device` gives two gates that turn on when the CPU reads or stores in 4096 addresses of your choice:
+```python
+# 8 switches that the program reads with LOAD r1, 0x3000
+reads, _ = sm.select_device(bp, cpu, 0x3000, pos=(20, 0, 0))
+ands = [sm.LogicGate((20 + bit, 3, 0), "000000", "and") for bit in range(8)]
+sm.connect(reads, ands)
+sm.connect(switches, ands)
+sm.connect(ands, cpu.bus)
+
+# A register that keeps what it stores with STORE r1, 0x4000: kept[:, 0] are its outputs
+_, writes = sm.select_device(bp, cpu, 0x4000, pos=(30, 0, 0))
+kept, write = sm.register(bp, 16, pos=(30, 6, 0), OE=False)
+late = [sm.Timer((30 + bit, 3, 0), "000000", (0, 1)) for bit in range(16)]  # the word comes 2 ticks before `writes`
+sm.connect(cpu.late_bus, late)
+sm.connect(late, kept[:, -1])
+sm.connect(writes, write)
+
+bp.add(ands, late)
+```
+`python demo_cpu.py` builds the program of `parser_ai.py` and another one that tries each part of the CPU, or your own one: `python demo_cpu.py program.asm` (`--help` shows its options, such as `--cache 4x8`). `python test_cpu.py` runs those and random programs in a simulation of the circuit, and compares them with the emulator.
+
 #### Industrial Components
 ```python
 # Engines and wheels

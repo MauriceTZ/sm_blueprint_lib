@@ -21,3 +21,4 @@ from .screens.sign_character_screen import *
 from .bitwise_alu import *
 from .NOR_NOR_memory import *
 from .alu import *
+from .von_neumann_cpu import *

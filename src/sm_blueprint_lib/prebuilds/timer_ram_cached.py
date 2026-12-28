@@ -369,7 +369,8 @@ def timer_ram_cached(
         LogicGate(rpos5 + (10, 1, 0), "000000", 0),  # 13
         Timer(rpos5 + (11, 1, 0), "000000", divmod(1, TICKS_PER_SECOND)),
         LogicGate(rpos5 + (12, 1, 0), "0000FF", 2),
-        Timer(rpos5 + (13, 1, 0), "000000", divmod(4, TICKS_PER_SECOND)),
+        # Not less: the comparator would still have the page that leaves, and the new one could come twice
+        Timer(rpos5 + (13, 1, 0), "000000", divmod(6, TICKS_PER_SECOND)),
 
         # 17
         Timer(rpos5 + (15, 1, 0), "000000", divmod(1, TICKS_PER_SECOND)),
