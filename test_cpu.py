@@ -309,8 +309,8 @@ def random_words(rng, count, tram, devices=(ROM, RAM, RAM, SCREEN, 0x3000, TRAM)
 
 
 def test_programs():
-    """The two programs of demo_cpu.py, with the default sizes and also with a cache."""
-    for name, cache in (("CPU hello", None), ("CPU test", None), ("CPU test", (4, 8)), ("CPU test", (2, 4))):
+    """The two programs of demo_cpu.py, with the default sizes, and also with another cache and without it."""
+    for name, cache in (("CPU hello", (4, 8)), ("CPU test", (4, 8)), ("CPU test", (2, 4)), ("CPU test", None)):
         source = HELLO if name == "CPU hello" else self_test(cache)
         differs, emulator = follow(source, tram=64, cache=cache, screen=(16, 2), limit=500)
         check(differs is None, f"{name}, cache {cache}: {differs}")
@@ -354,20 +354,22 @@ def test_random():
 
 def test_start():
     """It doesn't start by itself, whatever the order in which its gates begin to work, and any pulse starts it once."""
-    bp = Blueprint()
-    cpu = quiet(von_neumann_cpu, bp, HELLO, screen=None, tram_words=8)
-    data = json.loads(dump_string_from_blueprint(bp))
-    for seed in range(10):
-        for load in (0, 3, 60):
-            sim = LogicSimulator(data, placed=True, load_ticks=load, seed=seed)
-            history = sim.run(until=800, watch=[cpu.fetch, cpu.write])
-            check(not any(history.values()), f"it starts by itself: gates starting in {load} ticks, seed {seed}")
-    for length in (1, 2, 5, 40, 300):
-        sim = LogicSimulator(data, placed=True)
-        sim.press(cpu.start_button, 100, length)
-        begins = [tick for tick, on in sim.run(until=200, watch=[cpu.fetch])[cpu.fetch.controller.id] if on]
-        check(begins[0] == 151 and min(b - a for a, b in zip(begins, begins[1:])) >= min(_TICKS.values()),
-              f"a pulse of {length} ticks: instructions at {begins}")
+    for options in ({}, {"tram_words": 8, "cache": None}):
+        bp = Blueprint()
+        cpu = quiet(von_neumann_cpu, bp, HELLO, screen=None, **options)
+        data = json.loads(dump_string_from_blueprint(bp))
+        for seed in range(10):
+            for load in (0, 3, 60):
+                sim = LogicSimulator(data, placed=True, load_ticks=load, seed=seed)
+                history = sim.run(until=800, watch=[cpu.fetch, cpu.write])
+                check(not any(history.values()),
+                      f"{options}: it starts by itself, with its gates starting in {load} ticks, seed {seed}")
+        for length in (1, 2, 5, 40, 300):
+            sim = LogicSimulator(data, placed=True)
+            sim.press(cpu.start_button, 100, length)
+            begins = [tick for tick, on in sim.run(until=200, watch=[cpu.fetch])[cpu.fetch.controller.id] if on]
+            check(begins[0] == 151 and min(b - a for a, b in zip(begins, begins[1:])) >= min(_TICKS.values()),
+                  f"{options}: a pulse of {length} ticks: instructions at {begins}")
 
     # Again while it waits for a large timer memory, or for a page of it: that wait has to end too
     source = "SET r1, 5\nLOAD r2, TRAM+50\nSET r3, 7\nSTORE r1, TRAM+60\nHALT"
@@ -539,9 +541,9 @@ def test_cache():
 def test_devices():
     """The two devices of the README: some switches to read, and a register to store in."""
     source = "loop: LOAD r1, 0x3000\nADD r1, r1, r1\nSTORE r1, 0x4000\nLOAD r2, 0x4000\nADD r3, r2, r3\nJUMP loop"
-    for tram_words in (0, 8):
+    for tram_words, cache in ((0, None), (8, None), (64, (4, 8))):
         bp = Blueprint()
-        cpu = quiet(von_neumann_cpu, bp, source, screen=None, tram_words=tram_words)
+        cpu = quiet(von_neumann_cpu, bp, source, screen=None, tram_words=tram_words, cache=cache)
         switches = [Switch((20 + bit, -5, 0), "222222") for bit in range(8)]
         reads, _ = select_device(bp, cpu, 0x3000, (20, 0, 0))
         ands = [LogicGate((20 + bit, 3, 0), "000000", "and") for bit in range(8)]
@@ -578,7 +580,7 @@ def test_layout():
     for options in ({}, {"doglitchweld": False}, {"screen": None, "tram_words": 0, "pos": (5, -3, 2)},
                     {"screen": (8, 1), "tram_words": 512, "ram_words": 8, "doglitchweld": False, "pos": (-4, 7, 1)},
                     {"screen": (20, 4), "charset": "0123456789", "switches": False, "module": "green"},
-                    {"screen": None, "cache": (4, 8), "doglitchweld": False}, {"screen": None, "cache": (2, 2)}):
+                    {"screen": None, "cache": None, "doglitchweld": False}, {"screen": None, "cache": (2, 2)}):
         label, bp = str(options), Blueprint()
         cpu = quiet(von_neumann_cpu, bp, HELLO, **options)
         parts, pos = bp.bodies[0].childs, check_pos(options.get("pos", (0, 0, 0)))
@@ -626,13 +628,14 @@ def test_labels():
     tram, screen = ["TRAM 0x8000", "TRAM ACCESS"], ["SCREEN 0x2000", "SCREEN ACCESS", "SCREEN"]
     cache = ["TRAM 0x8000", "TRAM ADDRESS", "TRAM DATA", "TRAM CLOCK", "PAGE TABLE", "CACHE ACCESS", "PAGE FAULT",
              "SECOND CHANCE", "CACHE"]
-    for source, options, more in ((HELLO, {}, tram + screen),
+    for source, options, more in ((HELLO, {}, cache + screen),
                                   (HELLO, {"screen": None, "tram_words": 0, "ram_words": 8}, []),
-                                  (HELLO, {"screen": (20, 4), "tram_words": 512, "ram_words": 128, "pos": (3, 5, 2)},
-                                   tram + screen),
+                                  (HELLO, {"screen": (20, 4), "tram_words": 512, "ram_words": 128, "pos": (3, 5, 2),
+                                           "cache": None}, tram + screen),
                                   (HELLO, {"screen": None, "cache": (2, 2)}, cache),
                                   (HELLO, {"tram_words": 16384, "cache": (8, 8)}, cache + screen),
-                                  (".word 1\n" * 300, {"screen": None}, [*tram, "ROM 0x0080", "ROM 0x0100"])):
+                                  (".word 1\n" * 300, {"screen": None, "cache": None},
+                                   [*tram, "ROM 0x0080", "ROM 0x0100"])):
         label, bp, pos = str(options), Blueprint(), check_pos(options.get("pos", (0, 0, 0)))
         cpu = quiet(von_neumann_cpu, bp, source, doglitchweld=False, **options)
         parts = bp.bodies[0].childs
@@ -685,26 +688,29 @@ def test_labels():
 
 
 def test_limits():
-    """Sizes that it doesn't have give an error, and the largest program doesn't pass the connections of a gate."""
-    for options in ({"ram_words": 20}, {"ram_words": 4}, {"ram_words": 256}, {"tram_words": 1024}, {"tram_words": 4},
-                    {"cache": (3, 4)}, {"cache": (4, 16)}, {"cache": (1, 8)}, {"cache": (4, 8), "tram_words": 32},
-                    {"cache": (4, 8), "tram_words": 0}, {"cache": (4, 4), "tram_words": 16384},
-                    {"cache": (4, 8), "tram_words": 96}):
+    """Sizes that it doesn't have give an error, and with the largest ones no gate has too many connections."""
+    for options in ({"ram_words": 20}, {"ram_words": 4}, {"ram_words": 256}, {"tram_words": 32}, {"tram_words": 96},
+                    {"tram_words": 32768}, {"cache": (3, 4)}, {"cache": (4, 16)}, {"cache": (1, 8)},
+                    {"cache": (4, 4), "tram_words": 16384}, {"cache": None, "tram_words": 4},
+                    {"cache": None, "tram_words": 96}, {"cache": None, "tram_words": 1024}):
         try:
             von_neumann_cpu(Blueprint(), "HALT", **options)
             check(False, f"{options} gives no error")
         except ValueError:
             pass
+    check(quiet(von_neumann_cpu, Blueprint(), "HALT", tram_words=0).tram is None, "a cache without a timer memory")
     source = "JUMP last\n" + ".word 0xFFFF\n" * 4090 + "last: SET r1, 5\nSTORE r1, RAM"
-    bp = Blueprint()
-    cpu = quiet(von_neumann_cpu, bp, source, ram_words=128, screen=None, tram_words=0)
-    ins = Counter(target.id for part in bp.bodies[0].childs for target in part.controller.controllers or [])
-    outs = max(len(part.controller.controllers or []) for part in bp.bodies[0].childs)
-    check(max(ins.values()) <= 255 and outs <= 255, f"a gate with {max(ins.values())} inputs, or {outs} outputs")
-    sim = LogicSimulator(bp, placed=True)
-    sim.press(cpu.start_button, 5)
-    sim.run(until=200)
-    check(number(sim, cpu.ram[0]) == 5, "the largest program doesn't run")
+    for options in ({"tram_words": 0}, {"tram_words": 16384, "cache": (8, 8)}, {"tram_words": 512, "cache": None}):
+        bp = Blueprint()
+        cpu = quiet(von_neumann_cpu, bp, source, ram_words=128, screen=(20, 4), **options)
+        wires = [part.controller.controllers or [] for part in bp.bodies[0].childs if hasattr(part, "controller")]
+        ins, outs = Counter(target.id for targets in wires for target in targets), max(map(len, wires))
+        check(max(ins.values()) <= 255 and outs <= 255,
+              f"{options}: a gate with {max(ins.values())} inputs, or {outs} outputs")
+        sim = LogicSimulator(bp, placed=True)
+        sim.press(cpu.start_button, 5)
+        sim.run(until=200)
+        check(number(sim, cpu.ram[0]) == 5, f"{options}: the largest program doesn't run")
 
 
 # ---------------------------------------------------------------------------
@@ -730,7 +736,7 @@ def test_guide():
             assemble(f"{source}\nthere:")
         elif kind == "gas":
             programs += 1
-            differs, emulator = follow(source, tram=64, screen=(16, 2), limit=1000)
+            differs, emulator = follow(source, tram=64, cache=(4, 8), screen=(16, 2), limit=1000)
             check(differs is None, f"program {programs} of the guide: {differs}")
             check(emulator.halted and emulator.text() == "\n".join(re.findall(r"\|(.*)\|", shown)),
                   f"program {programs} of the guide shows {emulator.text()!r}")

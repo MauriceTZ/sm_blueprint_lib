@@ -7,8 +7,8 @@ screen share 65536 addresses with 16 bits in each one. The highest bits of an ad
     ROM     0x0000   the program, from address 0 on, and the data of its rom segment right after it
     RAM     0x1000   fast memory. The stack is here: r0 is its pointer, which starts at 0, and it grows up
     SCREEN  0x2000   an address per position, row by row. Storing a character's code there shows it
-    TRAM    0x8000   timer memory: many words in few parts, but the CPU has to wait for each one. With a cache it just
-                     waits for the pages that aren't in it
+    TRAM    0x8000   timer memory: many words in few parts, with a cache. The CPU has to wait for the pages that aren't
+                     in it or, if it's left out, for each word
 
 A device repeats all over its part of the memory: with 32 words of RAM, 0x1020 is 0x1000 again. The rest reads 0.
 

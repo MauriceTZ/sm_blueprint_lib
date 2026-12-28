@@ -66,7 +66,7 @@ It assembles the program, runs it in a simulation of the circuit, says what the 
 | `RAM` | `0x1000` | fast memory. The stack is at its start | 32 words, or `--ram` 8 to 128 |
 | `SCREEN` | `0x2000` | an address per position of the screen. `LOAD` always gives 0 there | 16x2, or `--screen` |
 | | `0x3000` | free, up to `0x7FFF`: [other devices](../README.md#cpu-with-its-program-in-memory) can go there | |
-| `TRAM` | `0x8000` | timer memory: larger, but the CPU has to wait for it | 64 words, or `--tram` 8 to 512, and up to 16384 with `--cache` |
+| `TRAM` | `0x8000` | timer memory: it can be much larger, but sometimes the CPU has to wait for it | 64 words, or `--tram` up to 16384 |
 
 Past its end, a device starts again: with 32 words of RAM, `RAM+32` is `RAM+0`.
 
@@ -358,9 +358,11 @@ clear:
 
 ## The timer memory
 
-`TRAM` works as the RAM, but its words go round in Timers and the CPU waits until the one that it needs comes by: half as many ticks as words it has, on average, and all of them at most. The program doesn't have to do anything special.
+`TRAM` works as the RAM, but its words go round in Timers, in pages of 8. The 4 pages that are being used are also in a RAM, the cache, and what is there takes just a tick more than from the RAM. For any other page the CPU waits until it comes by: half as many ticks as pages there are, on average, and some 25 more. That is about half a second with 64 words, a little over one with 512, and seven with 4096.
 
-`--cache 4x8` keeps 4 pages of 8 words in a RAM, the ones that are being used. What is there takes just a tick more than from the RAM.
+The program doesn't have to do anything special, but it is faster if the words that it uses at the same time are close to each other. A page starts at each multiple of 8.
+
+`--cache 8x8` makes room for 8 pages, and `--cache none` leaves the cache out. That takes about 2400 parts fewer, but then the CPU waits for each word: half as many ticks as words there are, on average, and all of them at most.
 
 The stack can't be in the timer memory.
 
@@ -451,7 +453,7 @@ end:
 |---|---|
 | the ROM | It can't change itself |
 | the RAM | It is as fast as in the ROM. The stack is there too, from `RAM+0` up, so the copy has to be out of its way, and of your variables |
-| the TRAM | Without a cache, each instruction takes about a whole turn of the memory: the next word goes by while the CPU is still busy with the last one, and it has to wait for it to come around again. With 64 words that is 1.6 seconds, and with 512, almost 13. With a cache it's a tick more than in the RAM, and a wait for each page that isn't there |
+| the TRAM | It is a tick slower than in the RAM, and it waits for each page that isn't in the cache. Without a cache, each instruction takes about a whole turn of the memory: the next word goes by while the CPU is still busy with the last one, and it has to wait for it to come around again. With 64 words that is 1.6 seconds, and with 512, almost 13 |
 | the screen, or where there is nothing | It reads 0, which is `HALT`, and stops |
 
 ## Programs of parser_ai.py

@@ -8,7 +8,7 @@ takes no gate, as they are just more inputs of the ANDs that choose a word in ea
     tick T + 1  the lines of the address, each bit as it is and inverted, are on
     tick T + 4  the word that was read is on the bus, for a tick
 The timer memory can't answer that fast. It takes the upper half of the memory, so bit 15 tells the CPU to wait until it
-says that it has finished. With a cache (see cpu_cache.py) that is just a tick more if the word is there.
+says that it has finished. That is just a tick more if the word is in its cache (see cpu_cache.py).
 select_device() is for adding other devices.
 
 Instructions. Everything is a pulse of one tick that goes from gate to gate, as in parser_ai.py, but there it goes
@@ -156,7 +156,7 @@ def _and(gate):
 
 
 def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence = (0, 0, 0), *, ram_words: int = 32,
-                    tram_words: int = 64, cache: tuple | None = None, screen: tuple | None = (16, 2),
+                    tram_words: int = 64, cache: tuple | None = (4, 8), screen: tuple | None = (16, 2),
                     charset: str | None = None, module: str = "blue", doglitchweld: bool = True,
                     switches: bool = True, labels: bool = True) -> VonNeumannCPU:
     """A 16 bit CPU with its program in a ROM. Press its button to start it.
@@ -164,13 +164,13 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     program: what assemble() returns, or a source for it.
     pos: the lower left corner of the panel. The rest is over it and behind.
     ram_words: 8 to 128, a power of 2. Each word takes 48 gates. The stack is in this memory.
-    tram_words: 8 to 512, a power of 2, or 0 to leave the timer memory out. It takes about 200 parts whatever its size,
-        but an access takes that many ticks at most, and half on average.
-    cache: (pages, words) puts a RAM with the pages in use before the timer memory: 2, 4 or 8 pages of 2, 4 or 8 words.
-        What is there takes a tick more than from the RAM, so a program can also run from the timer memory. The wait
-        for a page that isn't there is of half as many ticks as pages the timer memory has, on average, and some 25
-        more. (4, 8) takes about 2500 parts more. tram_words goes then from 8 to 2048 pages: up to 16384 with pages of
-        8 words.
+    tram_words: the timer memory, a power of 2, or 0 to leave it out. It has 8 to 2048 pages of the cache: from 64 to
+        16384 words with pages of 8. All of them take about the same parts.
+    cache: (pages, words) of the RAM that is before the timer memory, with the pages in use: 2, 4 or 8 pages of 2, 4 or
+        8 words. What is there takes a tick more than from the RAM, so a program can also run from the timer memory. The
+        wait for a page that isn't there is of half as many ticks as pages the timer memory has, on average, and some
+        25 more. None leaves it out: about 2400 parts fewer than with (4, 8), but then an access takes as many ticks as
+        words the timer memory has at most, and half on average, and it can only have 8 to 512.
     screen: its columns and rows, or None to leave it out. It is a sign_character_screen with tiny pixels, and `module`
         and `charset` are its options. The fewer characters it can show, the fewer parts.
     doglitchweld: put the logic in a single block behind the panel. If not, on the ground behind it, a part per block,
@@ -183,7 +183,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     pos = check_pos(pos)
     if not isinstance(program, Program):
         program = assemble(program)
-    for name, words, most in (("ram_words", ram_words, 128), ("tram_words", 8 if cache else tram_words or 8, 512)):
+    if not tram_words:
+        cache = None
+    for name, words, most in (("ram_words", ram_words, 128),
+                              ("tram_words, without a cache,", 8 if cache else tram_words or 8, 512)):
         if words not in (8, 16, 32, 64, 128, 256, 512) or words > most:
             raise ValueError(f"{name} must be a power of 2 from 8 to {most}, got {words}")
     c = _Circuit()

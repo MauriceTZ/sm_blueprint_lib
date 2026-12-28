@@ -5,7 +5,7 @@ instructions, is in docs/cpu_assembler.md.
 Run it from the repository root:
     python demo_cpu.py                -> blueprints "CPU hello" and "CPU test"
     python demo_cpu.py program.asm    -> blueprint "CPU program": yours
-    python demo_cpu.py --cache 4x8    -> the same ones, with a cache for the timer memory
+    python demo_cpu.py --cache none   -> the same ones, without the cache of the timer memory: fewer parts, but slower
     python demo_cpu.py --help         its options: size of the memories and the screen, listing...
 The blueprints are saved into Scrap Mechanic's blueprint folder (found through Steam); if they exist they are
 overwritten. If the folder can't be found, they are written to json files instead. Before that, each program runs in an
@@ -21,8 +21,8 @@ seconds per character.
 "CPU test" tries each part of the CPU, and writes its name if it works or NO if it doesn't. In less than two minutes the
 first row should say "ALU RAM TRAM RUN":
     ALU    the adder, with numbers that take all of its bits, and C
-    RAM    words written to the RAM and read again. It takes about half a minute, as the next one
-    TRAM   the same routine, with addresses of the timer memory. With --cache, in more pages than the cache has
+    RAM    words written to the RAM and read again. It takes about half a minute
+    TRAM   the same routine, with addresses of the timer memory, in more pages than its cache has. It takes 50 seconds
     RUN    two instructions copied to the RAM and to the timer memory, one of them changed on the way, and run there
 
 What to look at on the panel, from the top down, with the highest bit on the left and a change of tone every 4 bits:
@@ -232,7 +232,7 @@ instructions, the map of the memory and more examples is docs/cpu_assembler.md.
 examples:
   python demo_cpu.py program.asm --list
   python demo_cpu.py program.asm --ram 128 --tram 512 --screen 20x4
-  python demo_cpu.py program.asm --tram 4096 --cache 4x8
+  python demo_cpu.py program.asm --tram 4096 --cache 8x8
   python demo_cpu.py program.asm --screen none --tram 0
   python demo_cpu.py --spread"""
 
@@ -245,13 +245,13 @@ def command_line():
                         help="size of the RAM, where the stack is: 8, 16, 32, 64 or 128 words of 16 bits "
                              "(default: %(default)s)")
     parser.add_argument("--tram", type=int, default=64, metavar="WORDS",
-                        help="size of the timer memory: a power of 2 from 8 to 512, or 0 to leave it out. All of them "
-                             "take about the same parts, but the CPU waits up to that many ticks for each word "
-                             "(default: %(default)s)")
-    parser.add_argument("--cache", type=two_numbers, metavar="PAGESxWORDS",
-                        help="keep the pages of the timer memory that are in use in a RAM, which is much faster: 2, 4 "
-                             "or 8 pages of 2, 4 or 8 words each, as in 4x8. --tram can then be up to 2048 pages, and "
-                             "the CPU waits just for the ones that aren't there (default: none)")
+                        help="size of the timer memory: a power of 2 from 64 to 16384, or 0 to leave it out. All of "
+                             "them take about the same parts (default: %(default)s)")
+    parser.add_argument("--cache", type=two_numbers, default=(4, 8), metavar="PAGESxWORDS",
+                        help="the RAM that keeps the pages of the timer memory that are in use: 2, 4 or 8 pages of 2, "
+                             "4 or 8 words each. The CPU only waits for the ones that aren't there, and --tram can be "
+                             "8 to 2048 pages. With none it takes about 2400 parts fewer, but the CPU waits up to "
+                             "--tram ticks for each word, and --tram can only be 8 to 512 (default: 4x8)")
     parser.add_argument("--screen", type=two_numbers, default=(16, 2), metavar="COLSxROWS",
                         help="characters of the screen, or none to leave it out (default: 16x2)")
     parser.add_argument("--charset", choices=CHARSETS, default="all",
