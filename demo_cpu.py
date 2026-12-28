@@ -5,6 +5,7 @@ the syntax in src/sm_blueprint_lib/assembler.py.
 Run it from the repository root:
     python demo_cpu.py                -> blueprints "CPU hello" and "CPU test"
     python demo_cpu.py program.asm    -> blueprint "CPU program": yours
+    python demo_cpu.py --cache 4x8    -> the same ones, with a cache for the timer memory
     python demo_cpu.py --help         its options: size of the memories and the screen, listing...
 The blueprints are saved into Scrap Mechanic's blueprint folder (found through Steam); if they exist they are
 overwritten. If the folder can't be found, they are written to json files instead. Before that, each program runs in an
@@ -21,7 +22,7 @@ seconds per character.
 first row should say "ALU RAM TRAM RUN":
     ALU    the adder, with numbers that take all of its bits, and C
     RAM    words written to the RAM and read again. It takes about half a minute, as the next one
-    TRAM   the same routine, with addresses of the timer memory
+    TRAM   the same routine, with addresses of the timer memory. With --cache, in more pages than the cache has
     RUN    two instructions copied to the RAM and to the timer memory, one of them changed on the way, and run there
 
 What to look at on the panel, from the top down, with the highest bit on the left and a change of tone every 4 bits:
@@ -107,12 +108,16 @@ no_borrow_lost:
     SET r1, alu
     CALL report
 
-# The same routine for both memories: only the address changes
+# The same routine for both memories: only the addresses change
     SET r1, RAM+4
+    SET r5, 4
+    SET r7, 1
     CALL memory
     SET r1, ram
     CALL report
     SET r1, TRAM+5
+    SET r5, {words}
+    SET r7, {apart}
     CALL memory
     SET r1, tram
     CALL report
@@ -137,18 +142,18 @@ piece:
     ADD r4, 5, r4
     RET
 
-memory:                     # writes its address in each of the 4 words from r1 on, and then reads them
-    SET r3, 3
+memory:                     # writes its address in r5 words from r1 on, each one r7 after the last, and reads them
+    SUB r5, 1, r3
 fill:
     STORE r1, r1
-    ADD r1, 1, r1
+    ADD r1, r7, r1
     SUB r3, 1, r3
     JC filled
     JUMP fill
 filled:
-    SET r3, 3
+    SUB r5, 1, r3
 look:
-    SUB r1, 1, r1
+    SUB r1, r7, r1
     LOAD r4, r1
     SUB r4, r1, r4
     SUB r4, 1, r4           # C if it was 0: there is what was stored
@@ -187,6 +192,13 @@ no:   .asciiz "NO"
 """
 
 
+def self_test(cache=None):
+    """The program of "CPU test". With a cache, the timer memory is tried in more pages than fit in it, so that some of
+    them have to go and come back."""
+    words, apart = (cache[0] + 3, cache[1] + 1) if cache else (4, 1)
+    return TEST.format(words=words, apart=apart)
+
+
 # ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
@@ -220,6 +232,7 @@ instructions and the map of the memory are at the top of src/sm_blueprint_lib/as
 examples:
   python demo_cpu.py program.asm --list
   python demo_cpu.py program.asm --ram 128 --tram 512 --screen 20x4
+  python demo_cpu.py program.asm --tram 4096 --cache 4x8
   python demo_cpu.py program.asm --screen none --tram 0
   python demo_cpu.py --spread"""
 
@@ -235,7 +248,11 @@ def command_line():
                         help="size of the timer memory: a power of 2 from 8 to 512, or 0 to leave it out. All of them "
                              "take about the same parts, but the CPU waits up to that many ticks for each word "
                              "(default: %(default)s)")
-    parser.add_argument("--screen", type=screen_size, default=(16, 2), metavar="COLSxROWS",
+    parser.add_argument("--cache", type=two_numbers, metavar="PAGESxWORDS",
+                        help="keep the pages of the timer memory that are in use in a RAM, which is much faster: 2, 4 "
+                             "or 8 pages of 2, 4 or 8 words each, as in 4x8. --tram can then be up to 2048 pages, and "
+                             "the CPU waits just for the ones that aren't there (default: none)")
+    parser.add_argument("--screen", type=two_numbers, default=(16, 2), metavar="COLSxROWS",
                         help="characters of the screen, or none to leave it out (default: 16x2)")
     parser.add_argument("--charset", choices=CHARSETS, default="all",
                         help="characters it can show: all the font has, ascii, alnum (A-Z and 0-9) or digits; the "
@@ -255,14 +272,14 @@ def command_line():
     return parser
 
 
-def screen_size(text):
-    """(columns, rows), or None (--screen)."""
+def two_numbers(text):
+    """(columns, rows) or (pages, words), or None (--screen and --cache)."""
     if text == "none":
         return None
-    cols, _, rows = text.partition("x")
-    if not (cols.isdecimal() and rows.isdecimal() and int(cols) and int(rows)):
+    first, _, second = text.partition("x")
+    if not (first.isdecimal() and second.isdecimal() and int(first) and int(second)):
         raise argparse.ArgumentTypeError(f"{text!r} is neither a size such as 16x2 nor none")
-    return int(cols), int(rows)
+    return int(first), int(second)
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +354,7 @@ def build(name, source, args):
     if args.list:
         print(program)
     bp = Blueprint()
-    cpu = von_neumann_cpu(bp, program, ram_words=args.ram, tram_words=args.tram, screen=args.screen,
+    cpu = von_neumann_cpu(bp, program, ram_words=args.ram, tram_words=args.tram, cache=args.cache, screen=args.screen,
                           charset=CHARSETS[args.charset], module=args.module, doglitchweld=not args.spread,
                           switches=args.button, labels=args.labels)
     size = packet_size(bp)
@@ -358,7 +375,7 @@ def build(name, source, args):
 def main():
     parser = command_line()
     args = parser.parse_args()
-    programs = {"CPU hello": HELLO, "CPU test": TEST}
+    programs = {"CPU hello": HELLO, "CPU test": self_test(args.cache)}
     try:
         if args.file:
             programs = {"CPU program": args.file.read_text(encoding="utf-8-sig")}
