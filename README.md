@@ -269,7 +269,7 @@ sm.connect(button, to_number.start)             # and to_number.number has the r
 
 Both of them are the double dabble algorithm. To find the digits, they start at 0, and for each bit of the number, from the highest one on, all of them are doubled at once, with the bit added to the units. That takes 2 ticks. To find the number, the digits are halved, and the bits come out of the units, in 3 ticks each. The logic of a digit is 12 gates, or 14 on the way back, and it needs no memory, as the digits are pulses that go round those gates.
 
-`hold=False` leaves out the gates that keep the result, which is then there just while `done` is on. `precreated_inputs` takes what is to be converted from gates that you already have. They go up to 128 bits. `python demo_bcd.py` builds both of them with switches, a button and signs that show the digits, and `python test_bcd.py` tries them in a simulation.
+`hold=False` leaves out the gates that keep the result, which is then there just while `done` is on. `precreated_inputs` takes what is to be converted from gates that you already have. They go up to 128 bits. `python demo_bcd.py` builds both of them with switches, a button and signs that show the digits, and `python test_bcd.py` tries them in a simulation. `von_neumann_cpu` has them too.
 
 #### CPU with its program in memory
 `von_neumann_cpu` builds a 16 bit CPU that reads its instructions from memory. `parser_ai.py` makes a thread of gates for each line of a program; here there is one for each type of instruction, and a longer program just takes one more gate per word. The program, the RAM, the timer memory and the screen share the same addresses, and the highest bits of each address choose the device:
@@ -279,7 +279,8 @@ Both of them are the double dabble algorithm. To find the digits, they start at 
 | `0x0000` | `ROM` | the program, from address 0 on, and its data |
 | `0x1000` | `RAM` | 8 to 128 words, with 48 gates each. The stack is here, and `r0` is its pointer |
 | `0x2000` | `SCREEN` | a `sign_character_screen`: storing a code in an address shows that character in its position |
-| `0x3000` to `0x7000` | | free, for other devices |
+| `0x3000` to `0x6000` | | free, for other devices |
+| `0x7000` | `BCD`, `BIN` | the 5 decimal digits of a number, and that number at `0x7008`: storing one of them changes the other |
 | `0x8000` | `TRAM` | timer memory: 64 to 16384 words, with a cache for the ones in use |
 
 ```python
@@ -300,7 +301,7 @@ end:
 text: .asciiz "Hello"
 """, ram_words=32, tram_words=64, screen=(16, 2))
 ```
-It starts with the button on the white gate of the panel, or with anything connected to `cpu.start`: a pulse of one tick is enough, and another one starts it again. The panel shows the bus (purple), the address of the next instruction (yellow) and the registers `r0` to `r7` (blue), with the highest bit on the left. The rest of the logic is glitch-welded behind it; `doglitchweld=False` puts it on the ground, a part per block, with signs that say what each group of gates does and what the panel shows (`labels=False` leaves them out). With the sizes of the example it takes 9800 parts, or 5500 without the screen.
+It starts with the button on the white gate of the panel, or with anything connected to `cpu.start`: a pulse of one tick is enough, and another one starts it again. The panel shows the bus (purple), the address of the next instruction (yellow) and the registers `r0` to `r7` (blue), with the highest bit on the left. The rest of the logic is glitch-welded behind it; `doglitchweld=False` puts it on the ground, a part per block, with signs that say what each group of gates does and what the panel shows (`labels=False` leaves them out). With the sizes of the example it takes 10100 parts, or 5900 without the screen.
 
 | instruction | what it does | ticks |
 |---|---|---|
@@ -318,6 +319,8 @@ An address or a value can be a number, a label, a register, or a number and a re
 The timer memory has a cache: a RAM in front of it that keeps the pages in use, 4 of 8 words each (`cache=(4, 8)`). It works as `timer_ram_cached`: a page table says which page is in each place of the cache, and second chance chooses the one that goes when another one is needed. A word that is there takes just a tick more than from the RAM, so programs can also run from the timer memory. The CPU waits for a page that isn't there for half as many ticks as pages the timer memory has, on average, and some 25 more. `tram_words` can be 8 to 2048 pages, and all the sizes take about the same parts. A CPU that was just placed has pages 0 to 3 there, so in its page table a row with all its gates off is the page with that same number.
 
 `cache=None` leaves it out, and `tram_words` can then be 8 to 512. It takes about 2400 parts fewer, but the CPU waits for each word: in a timer memory of 256, eight small programs with their data in it took 241 to 267 ticks per instruction, and 15 to 21 with the cache. From the RAM, they take 12 to 13.
+
+`BIN` and `BCD` are for writing numbers on the screen: after `STORE r1, BIN`, `LOAD r2, BCD+'0'` gives the character of its units, `BCD+'0'+1` that of its tens, and so on. The other way round, a program can store the digits of a number and read it in `BIN`. `bcd=False` leaves them out, with 337 parts fewer.
 
 `sm.CpuEmulator(sm.assemble(source))` runs a program without the game: `run()` it and look at its `registers`, its `ram` or its `text()`, what the screen shows.
 

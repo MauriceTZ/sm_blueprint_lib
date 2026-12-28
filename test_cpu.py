@@ -171,14 +171,18 @@ class Traced(CpuEmulator):
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.stores, self.pushed, self.ran_pushed = [], None, False
+        self.stores, self.pushed, self.ran_pushed, self.made_numbers = [], None, False, 0
+
+    def load(self, address):
+        self.made_numbers += address & 0xF008 == BIN
+        return super().load(address)
 
     def store(self, address, value):
         self.stores.append((address, value))
         super().store(address, value)
 
     def step(self):
-        place, op, count = self._where(self.pc), self.load(self.pc) >> 12, len(self.stores)
+        place, op, count = self._where(self.pc), self._next() >> 12, len(self.stores)
         self.ran_pushed |= self.pushed is not None and self.pushed == self._spot(place)
         more, self.pushed = super().step(), None
         if op in (PUSH, CALL) and len(self.stores) > count:
@@ -219,8 +223,8 @@ def page_table(sim, tram):
             for n, (row, used) in enumerate(zip(tram.table, tram.used))]
 
 
-def follow(program, *, ram=32, tram=0, cache=None, screen=None, presses=((200, 1),), start=200, load=0, seed=0,
-           limit=400, **options):
+def follow(program, *, ram=32, tram=0, cache=None, screen=None, bcd=True, presses=((200, 1),), start=200, load=0,
+           seed=0, limit=400, **options):
     """Runs a program in the circuit and in the emulator: (what differs or None, the emulator). `presses` are the ones
     of the button, as (tick, how long), and `start` is the tick of the one that counts. The emulator starts with what
     the circuit has then in the registers and the memories."""
@@ -228,17 +232,19 @@ def follow(program, *, ram=32, tram=0, cache=None, screen=None, presses=((200, 1
     if len(presses) > 1 or load:
         assert turn in (0, 8), "it takes too long to read a larger timer memory"
     bp = Blueprint()
-    cpu = quiet(von_neumann_cpu, bp, program, ram_words=ram, tram_words=tram, cache=cache, screen=screen, **options)
+    cpu = quiet(von_neumann_cpu, bp, program, ram_words=ram, tram_words=tram, cache=cache, screen=screen, bcd=bcd,
+                **options)
     sim = LogicSimulator(bp, placed=True, load_ticks=load, seed=seed)
     for tick, length in presses:
         sim.press(cpu.start_button, tick, length)
-    emulator = Traced(cpu.program, ram, tram, screen or (1, 1))
+    emulator = Traced(cpu.program, ram, tram, screen or (1, 1), bcd)
     sim.run(until=start + 34)
     if turn == 8:
         emulator.tram = tram_contents(sim, cpu, start + 34)
     sim.run(until=start + 46)
     emulator.registers = [0, *(number(sim, bits) for bits in cpu.registers[1:])]  # r0 starts at 0
     emulator.ram, emulator.carry = [number(sim, bits) for bits in cpu.ram], sim.out[cpu.carry.controller.id]
+    emulator.digits = [number(sim, bits) for bits in cpu.bcd or []]
     if screen:
         emulator.screen = [shown_code(sim, cpu.screen, n) for n in range(screen[0] * screen[1])]
 
@@ -266,6 +272,7 @@ def follow(program, *, ram=32, tram=0, cache=None, screen=None, presses=((200, 1
     if emulator.halted:
         now = {"registers": ([number(sim, bits) for bits in cpu.registers], emulator.registers),
                "RAM": ([number(sim, bits) for bits in cpu.ram], emulator.ram), "PC": (number(sim, cpu.pc), emulator.pc),
+               "BCD": ([number(sim, bits) for bits in cpu.bcd or []], emulator.digits),
                "C": (sim.out[cpu.carry.controller.id], emulator.carry),
                "wrong characters": (wrong_characters(sim, cpu.screen, emulator) if screen else 0, 0),
                "TRAM": (tram_contents(sim, cpu, tick) if tram else [], emulator.tram)}
@@ -284,10 +291,10 @@ def shown_code(sim, screen, position):
     return 32 if not on else -1
 
 
-def random_words(rng, count, tram, devices=(ROM, RAM, RAM, SCREEN, 0x3000, TRAM)):
+def random_words(rng, count, keep_r0, devices=(ROM, RAM, RAM, SCREEN, 0x3000, BCD, TRAM)):
     """Random words to run as a program, but as assemble() writes them: an EXT goes before something that takes a
-    number, and most of them choose one of the devices. They don't touch r0 if there is a timer memory, as the stack
-    can't be there."""
+    number, and most of them choose one of the devices. keep_r0: only the stack changes it. That is for a CPU with timer
+    memory or BCD, as the stack can't be there."""
     words = []
     while len(words) < count:
         op = rng.choice([MOVE, LOAD, STORE, ADD, SUB, PUSH] * 3 + [JC, POP, CALL, GOTO, JUMP] * 2 + [rng.randrange(16)])
@@ -299,7 +306,7 @@ def random_words(rng, count, tram, devices=(ROM, RAM, RAM, SCREEN, 0x3000, TRAM)
         elif op & 3 != 3 and rng.random() < 0.35:
             device = rng.choice([*devices, rng.randrange(65536)])
             words.append(EXT << 12 | device >> 4 | rng.randrange(8))
-        if tram and op in (MOVE, LOAD, ADD, SUB, POP) and not low & 0x700 and (op != POP or low < 0x800):
+        if keep_r0 and op in (MOVE, LOAD, ADD, SUB, POP) and not low & 0x700 and (op != POP or low < 0x800):
             low |= rng.randrange(1, 8) << 8
         words.append(op << 12 | low)
     for k, word in enumerate(words):
@@ -312,12 +319,12 @@ def test_programs():
     """The two programs of demo_cpu.py, with the default sizes, and also with another cache and without it."""
     for name, cache in (("CPU hello", (4, 8)), ("CPU test", (4, 8)), ("CPU test", (2, 4)), ("CPU test", None)):
         source = HELLO if name == "CPU hello" else self_test(cache)
-        differs, emulator = follow(source, tram=64, cache=cache, screen=(16, 2), limit=500)
+        differs, emulator = follow(source, tram=64, cache=cache, screen=(16, 2), limit=600)
         check(differs is None, f"{name}, cache {cache}: {differs}")
         check(emulator.halted == (name == "CPU test"), f"{name}, cache {cache}: {emulator.steps} instructions")
         if emulator.halted:
-            text = emulator.text().split("\n")[0]
-            check(text == "ALU RAM TRAM RUN", f"CPU test, cache {cache}: it shows {text!r}")
+            check(emulator.text().split() == "ALU RAM TRAM RUN BCD 10309".split(),
+                  f"CPU test, cache {cache}: it shows {emulator.text()!r}")
 
 
 # Ways of pressing the button: (presses, the one that counts), as follow() takes them
@@ -332,13 +339,14 @@ def test_random():
     for seed in range(140):
         rng = random.Random(seed)
         presses, start = rng.choice(STARTS)
-        options = {"ram": rng.choice([8, 16, 32, 32, 64, 128]), "tram": rng.choice([0, 0, 8]),
+        options = {"ram": rng.choice([8, 16, 32, 32, 64, 128]), "tram": rng.choice([0, 0, 8]), "bcd": seed % 2 > 0,
                    "screen": rng.choice([None, None, None, (3, 2)]), "load": rng.choice([0, 60]), "seed": seed}
         if options["screen"]:
             options["charset"] = "0123ABCabc"
         while True:  # one that does something
-            words = random_words(rng, rng.choice([20, 60, 140, 300]), options["tram"])
-            emulator = Traced(Program(words), options["ram"], options["tram"], options["screen"] or (1, 1))
+            words = random_words(rng, rng.choice([20, 60, 140, 300]), options["tram"] or options["bcd"])
+            emulator = Traced(Program(words), options["ram"], options["tram"], options["screen"] or (1, 1),
+                              options["bcd"])
             if emulator.run(120) and emulator.steps > 20:
                 break
         differs, emulator = follow(Program(words), presses=presses, start=start, limit=150, **options)
@@ -388,6 +396,45 @@ def test_start():
                     run.append((tick - again, number(sim, cpu.pc)))
             check([ticks for ticks, _ in run[:3]] == [51, 60, 69] and [place for _, place in run] == [*range(7)],
                   f"{tram_words} words, cache {cache}, started again {wait} ticks after the first instruction: {run}")
+
+    # And while it converts a number, in one way or in the other, or when it has just stopped at BIN
+    for source, places in (("SET r1, 40302\nSTORE r1, BIN\nLOAD r2, BIN\nHALT", [*range(7)]),
+                           ("SET r1, 0x1234\nSTORE r1, BIN\nJUMP BIN", [*range(6), BIN])):
+        bp = Blueprint()
+        cpu = quiet(von_neumann_cpu, bp, source, screen=None, tram_words=0)
+        data = json.loads(dump_string_from_blueprint(bp))
+        for wait in range(0, 190, 1):
+            sim, again, run = LogicSimulator(data, placed=True), 151 + wait, []
+            sim.press(cpu.start_button, 100)
+            sim.press(cpu.start_button, again)
+            for tick in range(again + 40, again + 300):
+                sim.run(until=tick)
+                if sim.out[cpu.fetch.controller.id]:
+                    run.append((tick - again, number(sim, cpu.pc)))
+            right = [number(sim, bits) for bits in (cpu.registers[2], *cpu.bcd)] == \
+                ([40302, 2, 0, 3, 0, 4] if len(places) == 7 and places[-1] == 6 else [0, 0, 6, 6, 4, 0])
+            check(run[0] == (51, 0) and [place for _, place in run] == places and right,
+                  f"{source.split()[-1]}, started again {wait} ticks after the first instruction: {run}")
+
+    # If the world was loaded with something going round where it makes the digits, on odd or even ticks, that ends too
+    def turned_on(gate):
+        return {target.id for target in gate.controller.controllers or []}
+
+    for before in ("", "SET r2, 1\n"):  # 9 ticks more, so that it also stores the number on both kinds of ticks
+        bp = Blueprint()
+        cpu = quiet(von_neumann_cpu, bp, f"{before}SET r1, 40302\nSTORE r1, BIN", screen=None, tram_words=0)
+        [cell, *_] = cpu.bcd[0]
+        [ring] = [gate for gate in cpu.parts if gate.color == "0000FF" and gate is not cell  # both go to the same gate
+                  and turned_on(gate) & turned_on(cell) - {cell.controller.id}]
+        for odd in (0, 1):
+            sim = LogicSimulator(bp, placed=True)
+            sim.press(ring, 5 + odd)
+            sim.run(until=100)
+            goes_round = any(sim.run(until=110, watch=[ring]).values())
+            sim.press(cpu.start_button, 120)
+            sim.run(until=300)
+            digits = [number(sim, bits) for bits in cpu.bcd]
+            check(goes_round and digits == [2, 0, 3, 0, 4], f"with something in the ring, {odd}: {goes_round}, {digits}")
 
 
 def test_timer_memory():
@@ -507,7 +554,7 @@ def test_cache():
         rng = random.Random(seed)
         (presses, start), cache = rng.choice(STARTS), (rng.choice([2, 4, 8]), rng.choice([2, 4, 8]))
         while True:  # one that stores several words in the timer memory
-            words = random_words(rng, rng.choice([60, 140]), True, (ROM, RAM, RAM, TRAM, TRAM, TRAM, TRAM))
+            words = random_words(rng, rng.choice([60, 140]), True, (ROM, RAM, RAM, BCD, TRAM, TRAM, TRAM, TRAM))
             emulator = Traced(Program(words), 32, 8 * cache[1], (1, 1))
             if emulator.run(150) and sum(address >= TRAM for address, _ in emulator.stores) > 3:
                 break
@@ -538,6 +585,46 @@ def test_cache():
         check(12 < each < most, f"cache {cache}: {each:.1f} ticks for each instruction in the timer memory")
 
 
+def test_decimal():
+    """BCD and BIN: the digits of some numbers and their characters, the numbers of some digits, and random programs that
+    use them all the time, with the gates starting in disorder and pressing the button several times."""
+    places = [f"BCD+{more}{k}" for more in ("", "'0'+", "' '+") for k in reversed(range(5))]
+    for n in (0, 7, 10, 305, 2026, 40302, 65535):
+        source = [f"SET r1, {n}\nSTORE r1, BIN"]
+        source += [f"LOAD r1, {place}\nSTORE r1, RAM+{k}" for k, place in enumerate([*places, "BCD+5", "BIN"])]
+        differs, emulator = follow("\n".join(source))
+        found = emulator.ram[:15]
+        check(differs is None, f"{n}: {differs}")
+        check(found[:5] == [int(digit) for digit in f"{n:05}"] and bytes(found[5:]) == f"{n:05}{n:5}".encode(),
+              f"the digits of {n}: {found}")
+        check(emulator.ram[15:17] == [0, n], f"after the digits of {n}: {emulator.ram[15:17]}")
+    source = "\n".join(f"SET r1, {ord(digit)}\nSTORE r1, BCD+{k}" for k, digit in enumerate(reversed("61234")))
+    differs, emulator = follow(f"{source}\nLOAD r2, BIN\nSET r1, 15\nSTORE r1, BCD+4\nLOAD r3, BIN\nLOAD r4, BCD+4")
+    check(differs is None, f"a number made of digits: {differs}")
+    check(emulator.registers[2:5] == [61234, 151234 % 65536, 15], f"a number made of digits: {emulator.registers}")
+
+    count = Counter()
+    for seed in range(60):
+        rng = random.Random(seed)
+        presses, start = rng.choice(STARTS)
+        while True:  # one that uses them several times
+            words = random_words(rng, rng.choice([60, 140]), True, (BCD, BCD, BCD, BCD, RAM))
+            emulator = Traced(Program(words), 32, 0, (1, 1))
+            if emulator.run(150) and sum(address >> 12 == BCD >> 12 for address, _ in emulator.stores) > 3:
+                break
+        differs, emulator = follow(Program(words), presses=presses, start=start, load=rng.choice([0, 60]), seed=seed,
+                                   limit=200)
+        if emulator.ran_pushed:
+            continue
+        check(differs is None, f"seed {seed}, {presses}: {differs}")
+        count["programs"] += 1
+        count["instructions"] += emulator.steps
+        count["to digits"] += sum(address & 0xF008 == BIN for address, _ in emulator.stores)
+        count["to numbers"] += emulator.made_numbers
+    check(count["programs"] > 50 and count["to digits"] > 50 and count["to numbers"] > 20, f"few programs: {count}")
+    print(f"  {count['programs']} programs, {count['instructions']} instructions")
+
+
 def test_devices():
     """The two devices of the README: some switches to read, and a register to store in."""
     source = "loop: LOAD r1, 0x3000\nADD r1, r1, r1\nSTORE r1, 0x4000\nLOAD r2, 0x4000\nADD r3, r2, r3\nJUMP loop"
@@ -563,7 +650,7 @@ def test_devices():
             stored = number(sim, kept[:, 0])
             check(stored == 2 * value, f"with {value} in the switches, it stores {stored}")
         check(number(sim, cpu.registers[3]) == 0, "what isn't there reads 0")
-        for start in (0, 0x1000, 0x3001, 0x10000, *[0x8000, 0xF000] * bool(tram_words)):
+        for start in (0, 0x1000, 0x3001, 0x7000, 0x10000, *[0x8000, 0xF000] * bool(tram_words)):
             try:
                 select_device(Blueprint(), cpu, start, (0, 0, 0))
                 check(False, f"a device at {start:#x}")
@@ -577,7 +664,7 @@ def test_devices():
 
 def test_layout():
     """Each gate of the panel has its own block, in order, with the button on `start` and the rest behind."""
-    for options in ({}, {"doglitchweld": False}, {"screen": None, "tram_words": 0, "pos": (5, -3, 2)},
+    for options in ({}, {"doglitchweld": False}, {"screen": None, "tram_words": 0, "bcd": False, "pos": (5, -3, 2)},
                     {"screen": (8, 1), "tram_words": 512, "ram_words": 8, "doglitchweld": False, "pos": (-4, 7, 1)},
                     {"screen": (20, 4), "charset": "0123456789", "switches": False, "module": "green"},
                     {"screen": None, "cache": None, "doglitchweld": False}, {"screen": None, "cache": (2, 2)}):
@@ -628,14 +715,15 @@ def test_labels():
     tram, screen = ["TRAM 0x8000", "TRAM ACCESS"], ["SCREEN 0x2000", "SCREEN ACCESS", "SCREEN"]
     cache = ["TRAM 0x8000", "TRAM ADDRESS", "TRAM DATA", "TRAM CLOCK", "PAGE TABLE", "CACHE ACCESS", "PAGE FAULT",
              "SECOND CHANCE", "CACHE"]
-    for source, options, more in ((HELLO, {}, cache + screen),
-                                  (HELLO, {"screen": None, "tram_words": 0, "ram_words": 8}, []),
+    bcd = ["BCD 0x7000", "BCD ACCESS", "BINARY TO BCD", "BCD TO BINARY"]
+    for source, options, more in ((HELLO, {}, cache + screen + bcd),
+                                  (HELLO, {"screen": None, "tram_words": 0, "ram_words": 8, "bcd": False}, []),
                                   (HELLO, {"screen": (20, 4), "tram_words": 512, "ram_words": 128, "pos": (3, 5, 2),
-                                           "cache": None}, tram + screen),
-                                  (HELLO, {"screen": None, "cache": (2, 2)}, cache),
-                                  (HELLO, {"tram_words": 16384, "cache": (8, 8)}, cache + screen),
+                                           "cache": None}, tram + screen + bcd),
+                                  (HELLO, {"screen": None, "cache": (2, 2)}, cache + bcd),
+                                  (HELLO, {"tram_words": 16384, "cache": (8, 8)}, cache + screen + bcd),
                                   (".word 1\n" * 300, {"screen": None, "cache": None},
-                                   [*tram, "ROM 0x0080", "ROM 0x0100"])):
+                                   [*tram, *bcd, "ROM 0x0080", "ROM 0x0100"])):
         label, bp, pos = str(options), Blueprint(), check_pos(options.get("pos", (0, 0, 0)))
         cpu = quiet(von_neumann_cpu, bp, source, doglitchweld=False, **options)
         parts = bp.bodies[0].childs
@@ -699,6 +787,8 @@ def test_limits():
         except ValueError:
             pass
     check(quiet(von_neumann_cpu, Blueprint(), "HALT", tram_words=0).tram is None, "a cache without a timer memory")
+    parts = [len(quiet(von_neumann_cpu, Blueprint(), "HALT", bcd=bcd).parts) for bcd in (True, False)]
+    check(parts[0] - parts[1] == 337, f"BCD takes {parts[0] - parts[1]} parts")
     source = "JUMP last\n" + ".word 0xFFFF\n" * 4090 + "last: SET r1, 5\nSTORE r1, RAM"
     for options in ({"tram_words": 0}, {"tram_words": 16384, "cache": (8, 8)}, {"tram_words": 512, "cache": None}):
         bp = Blueprint()
@@ -729,6 +819,12 @@ def test_guide():
     def quoted(text):
         return re.findall("`(.+?)`", text)
 
+    def result(source, *numbers):
+        """The registers after running some code with those numbers in r1, r2..."""
+        emulator = CpuEmulator(assemble("\n".join(f"SET r{k}, {n}" for k, n in enumerate(numbers, 1)) + f"\n{source}"))
+        emulator.run()
+        return emulator.registers
+
     programs = 0
     blocks = re.findall(r"^```(\w+)\n(.*?)^```$", guide, re.S | re.M)
     for (kind, source), (after, shown) in zip(blocks, blocks[1:]):
@@ -741,6 +837,21 @@ def test_guide():
             check(emulator.halted and emulator.text() == "\n".join(re.findall(r"\|(.*)\|", shown)),
                   f"program {programs} of the guide shows {emulator.text()!r}")
     check(programs == 3, f"{programs} programs in the guide")
+
+    # What the pieces do
+    pieces = {source.split(":")[0]: source for kind, source in blocks if kind == "gas"}
+    for r1, r2 in ((0, 0), (7, 6), (300, 217), (65535, 65535), (1, 65535)):
+        found = result(f"CALL multiply\nHALT\n{pieces['multiply']}", r1, r2)
+        check(found[3] == r1 * r2 & 0xFFFF, f"multiply: {r1} * {r2} = {found[3]}")
+    for r1, r2 in ((0, 5), (4, 5), (5, 5), (65535, 1000), (40000, 33000)):
+        found = result(f"CALL divide\nHALT\n{pieces['divide']}", r1, r2)
+        check((found[3], found[1]) == divmod(r1, r2), f"divide: {r1} / {r2} = {found[3]}, and {found[1]} left")
+    of_a_text = next(source for _, source in blocks if ".asciiz \" 2026\"" in source)
+    for text in (" 2026", "    0", "65535", "00042"):
+        found = result(of_a_text.replace(" 2026", text))
+        check(found[1] == int(text), f"the number of the text {text!r} is {found[1]}")
+    for _, code in table("| to... | write |"):
+        assemble("\n".join(quoted(code)))
 
     for condition, code in table("| if | write |"):
         condition = condition.replace("`", "").translate({ord("="): "==", ord("≠"): "!=", ord("≥"): ">="})
@@ -785,7 +896,7 @@ def test_guide():
 
 if __name__ == "__main__":
     for test in (test_words, test_emulator, test_programs, test_random, test_start, test_timer_memory, test_cache,
-                 test_devices, test_layout, test_labels, test_limits, test_guide):
+                 test_decimal, test_devices, test_layout, test_labels, test_limits, test_guide):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")

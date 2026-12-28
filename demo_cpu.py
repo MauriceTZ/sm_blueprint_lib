@@ -18,12 +18,13 @@ start working all at once: wait a few seconds before that.
 "CPU hello" runs the program of parser_ai.py, as it is there: it writes a text on the screen again and again, about 2.5
 seconds per character.
 
-"CPU test" tries each part of the CPU, and writes its name if it works or NO if it doesn't. In less than two minutes the
-first row should say "ALU RAM TRAM RUN":
+"CPU test" tries each part of the CPU, and writes its name if it works or NO if it doesn't. In a bit over two minutes the
+screen should say "ALU RAM TRAM RUN" and, under it, "BCD 10309":
     ALU    the adder, with numbers that take all of its bits, and C
     RAM    words written to the RAM and read again. It takes about half a minute
     TRAM   the same routine, with addresses of the timer memory, in more pages than its cache has. It takes 50 seconds
     RUN    two instructions copied to the RAM and to the timer memory, one of them changed on the way, and run there
+    BCD    a number to its digits and back, with one of them changed on the way. The digits are the ones on the screen
 
 What to look at on the panel, from the top down, with the highest bit on the left and a change of tone every 4 bits:
     purple    the bus. Each address and each word goes by it, for a tick
@@ -136,7 +137,7 @@ no_borrow_lost:
     SUB r4, 111, r6
     SET r1, run
     CALL report
-    HALT
+{decimal}    HALT
 
 piece:
     ADD r4, 5, r4
@@ -188,15 +189,35 @@ alu:  .asciiz "ALU"
 ram:  .asciiz "RAM"
 tram: .asciiz "TRAM"
 run:  .asciiz "RUN"
+bcd:  .asciiz "BCD"
 no:   .asciiz "NO"
+"""
+DECIMAL = """
+# 50309 to its digits, the first of them to a 1, and back to a number
+    SET r2, SCREEN+{second_row}
+    SET r4, 50309
+    STORE r4, BIN
+    SET r4, '1'
+    STORE r4, BCD+4
+    LOAD r4, BIN
+    SUB r4, 10309, r6
+    SET r1, bcd
+    CALL report
+    SET r3, 4
+digit:                      # and its digits to the screen
+    LOAD r4, BCD+'0'+r3
+    STORE r4, r2
+    ADD r2, 1, r2
+    ADD r3, -1, r3
+    JC digit
 """
 
 
-def self_test(cache=None):
+def self_test(cache=None, bcd=True, columns=16):
     """The program of "CPU test". With a cache, the timer memory is tried in more pages than fit in it, so that some of
-    them have to go and come back."""
+    them have to go and come back. columns: of the screen, as what it says of BCD goes in the second row."""
     words, apart = (cache[0] + 3, cache[1] + 1) if cache else (4, 1)
-    return TEST.format(words=words, apart=apart)
+    return TEST.format(words=words, apart=apart, decimal=DECIMAL.format(second_row=columns) if bcd else "")
 
 
 # ---------------------------------------------------------------------------
@@ -259,6 +280,8 @@ def command_line():
                              "fewer they are, the fewer parts it takes (default: %(default)s)")
     parser.add_argument("--module", choices=MODULE_COLORS, default="blue",
                         help="look of the screen (default: %(default)s)")
+    parser.add_argument("--no-bcd", action="store_false", dest="bcd",
+                        help="leave out what converts between numbers and decimal digits (BCD and BIN), 337 parts")
     parser.add_argument("--spread", action="store_true",
                         help="put the logic on the ground behind the panel, a part per block, with signs that say what "
                              "each group of gates does, instead of all of it in one block")
@@ -321,6 +344,7 @@ def simulate(bp, cpu, emulator, ticks):
     sim.run(until=last + 40)
     wrong = [f"r{k}" for k, bits in enumerate(cpu.registers) if number(sim, bits) != emulator.registers[k]]
     wrong += ["RAM"] * ([number(sim, bits) for bits in cpu.ram] != emulator.ram)
+    wrong += ["BCD"] * ([number(sim, bits) for bits in cpu.bcd or []] != emulator.digits)
     wrong += ["screen"] * bool(cpu.screen and wrong_characters(sim, cpu.screen, emulator))
     assert not wrong, f"at the end the circuit and the emulator differ in {', '.join(wrong)}"
     return last, True
@@ -355,12 +379,12 @@ def build(name, source, args):
         print(program)
     bp = Blueprint()
     cpu = von_neumann_cpu(bp, program, ram_words=args.ram, tram_words=args.tram, cache=args.cache, screen=args.screen,
-                          charset=CHARSETS[args.charset], module=args.module, doglitchweld=not args.spread,
-                          switches=args.button, labels=args.labels)
+                          charset=CHARSETS[args.charset], module=args.module, bcd=args.bcd,
+                          doglitchweld=not args.spread, switches=args.button, labels=args.labels)
     size = packet_size(bp)
     print(f"{name}: {len(program.words)} words of program, {len(cpu.parts)} parts, {size / MAX_PACKET:.0%} of the most "
           f"that the game can place")
-    emulator = CpuEmulator(program, args.ram, args.tram, args.screen or (1, 1))
+    emulator = CpuEmulator(program, args.ram, args.tram, args.screen or (1, 1), args.bcd)
     ticks, stopped = simulate(bp, cpu, emulator, args.ticks)
     print(f"  simulated: {emulator.steps} instructions in {ticks / 40:.0f} s of game, "
           f"{'until it stopped, ' * stopped}the same as in the emulator")
@@ -375,7 +399,8 @@ def build(name, source, args):
 def main():
     parser = command_line()
     args = parser.parse_args()
-    programs = {"CPU hello": HELLO, "CPU test": self_test(args.cache)}
+    columns = args.screen[0] if args.screen else 16
+    programs = {"CPU hello": HELLO, "CPU test": self_test(args.cache, args.bcd, columns)}
     try:
         if args.file:
             programs = {"CPU program": args.file.read_text(encoding="utf-8-sig")}

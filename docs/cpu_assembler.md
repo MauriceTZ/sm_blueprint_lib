@@ -10,6 +10,7 @@ This is the assembly language of `von_neumann_cpu`: each instruction, directive 
 - [Reserved names](#reserved-names)
 - [How to...](#how-to): [compare](#compare), [repeat](#repeat), [use variables and tables](#variables-and-tables), [write subroutines](#subroutines), [write numbers on the screen](#numbers-on-the-screen), [multiply, and other things that it can't do alone](#what-has-no-instruction)
 - [The screen](#the-screen)
+- [Decimal digits](#decimal-digits): from a number to its digits, and from digits to a number
 - [The timer memory](#the-timer-memory)
 - [Jumps between memories](#jumps-between-memories): how `JUMP` and `CALL` find their address, and programs that run from the RAM or the timer memory
 - [Programs of parser_ai.py](#programs-of-parser_aipy)
@@ -65,10 +66,12 @@ It assembles the program, runs it in a simulation of the circuit, says what the 
 | `ROM` | `0x0000` | the program and its data. `STORE` can't change them | up to 4096 words |
 | `RAM` | `0x1000` | fast memory. The stack is at its start | 32 words, or `--ram` 8 to 128 |
 | `SCREEN` | `0x2000` | an address per position of the screen. `LOAD` always gives 0 there | 16x2, or `--screen` |
-| | `0x3000` | free, up to `0x7FFF`: [other devices](../README.md#cpu-with-its-program-in-memory) can go there | |
+| | `0x3000` | free, up to `0x6FFF`: [other devices](../README.md#cpu-with-its-program-in-memory) can go there | |
+| `BCD` | `0x7000` | the [decimal digits](#decimal-digits) of a number, to write it on the screen or to read it from a text | 5 digits |
+| `BIN` | `0x7008` | the number that has those digits | 1 word |
 | `TRAM` | `0x8000` | timer memory: it can be much larger, but sometimes the CPU has to wait for it | 64 words, or `--tram` up to 16384 |
 
-Past its end, a device starts again: with 32 words of RAM, `RAM+32` is `RAM+0`.
+Past its end, a memory starts again: with 32 words of RAM, `RAM+32` is `RAM+0`.
 
 **Start.** The button puts `r0` to 0 and goes to address 0. The rest keeps what it had, so the second time that a program runs, it finds what the first one left. Give a value to each register and each word of memory before you use it.
 
@@ -128,6 +131,7 @@ What the table doesn't say:
 - When a result goes over 65535, 65536 is taken from it, and when it goes under 0, 65536 is added: 65535 + 1 is 0, and 0 - 1 is 65535, both with C on.
 - `JC` only takes a label or a number, in the memory where it runs. `JUMP` goes anywhere: with a register it takes 16 ticks, and to another device, 25. How each jump finds its address is in [Jumps between memories](#jumps-between-memories).
 - A number that doesn't fit in the word of its instruction takes one more word and 9 ticks more. That is from 32 on in `ADD`, `SUB` and `STORE`, from 256 on in `SET`, `MOVE` and `LOAD`, and from 2048 on in `PUSH` and `CALL`. So in a loop it is better to have `SCREEN` in a register than to write `STORE r3, SCREEN+r2`.
+- `BIN` is slower than the rest of the memory: the CPU waits 27 ticks more to store a number there, and 48 to read it.
 - `HALT` is a word with a 0, which is also what an empty memory has. The assembler puts one after the program, so the last `HALT` is optional.
 
 ## Directives
@@ -148,7 +152,7 @@ Only the ROM has something at the start. What has to be in the RAM or in the tim
 These can't be labels:
 
 - `r0` to `r7`, the registers.
-- `ROM`, `RAM`, `SCREEN` and `TRAM`, the devices. They have to be in capital letters: `ram` is free for you.
+- `ROM`, `RAM`, `SCREEN`, `BCD`, `BIN` and `TRAM`, the devices. They have to be in capital letters: `ram` is free for you.
 - Numbers, such as `5`.
 
 The names of the instructions can be labels, but it's better if they aren't.
@@ -248,15 +252,13 @@ Each `PUSH` needs its `POP` before the `RET`, as `RET` takes the last thing on t
 
 ### Numbers on the screen
 
-The screen shows characters, so a number has to be split in digits. The code of a digit is `'0'` plus the digit. This program writes the powers of 2 that are less than 100:
+The screen shows characters, so a number has to be split in digits, and the CPU does that: after `STORE r1, BIN`, the character of its units is in `BCD+' '`, the one of its tens in `BCD+' '+1`, and so on up to `BCD+' '+4`, with blanks instead of the zeros on the left. This program writes the powers of 2 that are less than 100:
 
 ```gas
     SET r2, SCREEN
     SET r1, 1
 next:
-    PUSH r1                 # the subroutine changes it
     CALL print_number
-    POP r1
     ADD r2, 1, r2           # a space
     ADD r1, r1, r1          # the next one is twice as much
     SUB r1, 100, r4         # C while it is less than 100
@@ -264,36 +266,19 @@ next:
     HALT
 
 print_number:               # writes r1 from the address in r2 on, and leaves r2 after it
-                            # r1 and r3 to r7 change
-    SET r5, powers
-    SET r6, 0               # whether a digit was already written
-power:
-    LOAD r3, r5             # 10000, 1000, 100, 10 and then a 0
-    ADD r5, 1, r5
-    SUB r3, 1, r7
-    JC units
-    SET r4, '0'
-count:
-    SUB r1, r3, r1          # how many times does the power fit?
-    JC counted
-    ADD r4, 1, r4
-    SET r6, 1
-    JUMP count
-counted:
-    ADD r1, r3, r1          # that was once too many
-    SUB r6, 1, r7
-    JC power                # the zeros on the left aren't written
+                            # r3 and r4 change
+    STORE r1, BIN
+    SET r3, 4               # there are 5 digits, and the first one on the left is number 4
+digit:
+    LOAD r4, BCD+' '+r3
     STORE r4, r2
+    SUB r4, '0', r4         # C if it was a blank...
+    JC skip                 # ...and then the next one goes in its place
     ADD r2, 1, r2
-    JUMP power
-units:
-    ADD r1, '0', r1
-    STORE r1, r2
-    ADD r2, 1, r2
+skip:
+    ADD r3, -1, r3          # C until r3 was 0
+    JC digit
     RET
-
-.segment rom
-powers: .word 10000, 1000, 100, 10, 0
 ```
 
 ```text
@@ -302,6 +287,8 @@ powers: .word 10000, 1000, 100, 10, 0
 |                |
 +----------------+
 ```
+
+Without the `SUB` and the `JC` after it, a number always takes 5 positions, with its units in the last one. That is for columns, or for writing a number over another one. There is more about `BIN` and `BCD` in [Decimal digits](#decimal-digits).
 
 ### What has no instruction
 
@@ -324,7 +311,20 @@ next:
     RET
 ```
 
-It takes about 35 seconds. With small numbers it is faster to add one of them as many times as the other one says. To divide, subtract and count, as `print_number` does.
+It takes about 35 seconds. With small numbers it is faster to add one of them as many times as the other one says. To divide, subtract and count:
+
+```gas
+divide:                     # r3 = r1 / r2, and what is left goes to r1. If r2 is 0, it never ends
+    SET r3, 0
+fits:
+    SUB r1, r2, r1
+    JC over
+    ADD r3, 1, r3
+    JUMP fits
+over:
+    ADD r1, r2, r1          # that was once too many
+    RET
+```
 
 C also joins two registers in a number of 32 bits. This adds `r3`:`r4` to `r1`:`r2`, with the high half first:
 
@@ -355,6 +355,42 @@ clear:
     SUB r1, SCREEN+32, r4   # C until the end of a 16x2 screen
     JC clear
 ```
+
+## Decimal digits
+
+`BIN` has a number, and `BCD` its 5 decimal digits, with an address for each one: `BCD` is the units, `BCD+1` the tens, and so on up to `BCD+4`. They are the same number written in two ways, so when something changes one of them, the other one changes too.
+
+| to... | write |
+|---|---|
+| find the digits of `r1` | `STORE r1, BIN`, and then `LOAD r2, BCD`, `LOAD r2, BCD+1`... |
+| find the number that some digits make | `STORE r2, BCD`, `STORE r3, BCD+1`... for the 5 of them, and then `LOAD r1, BIN` |
+| read the character of a digit | `LOAD r2, BCD+'0'+1` |
+| the same, but with a blank if it is a zero on the left | `LOAD r2, BCD+' '+1` |
+
+In all of them, the number of the digit can be in a register: `LOAD r2, BCD+'0'+r3`.
+
+A digit only takes the 4 lowest bits of what is stored there, so it can be a character: `7` and `'7'` are both a 7, and a blank is a 0. This takes to `r1` the number of a text with 5 characters:
+
+```gas
+    SET r2, text
+    SET r3, 4               # the first character is digit number 4
+digit:
+    LOAD r4, r2
+    STORE r4, BCD+r3
+    ADD r2, 1, r2
+    ADD r3, -1, r3          # C until r3 was 0
+    JC digit
+    LOAD r1, BIN            # 2026
+    HALT
+.segment rom
+text: .asciiz " 2026"
+```
+
+- The digits are as fast as the RAM. It is `BIN` that takes longer: 27 ticks more to store a number, and 48 to read it.
+- They stay there until something changes them, also when the program starts again.
+- If the digits make a number over 65535, `BIN` is 65536 less, as when `ADD` goes over it.
+- The stack can't be there, and a program can't run from there.
+- `--no-bcd` leaves them out, which takes 337 parts fewer.
 
 ## The timer memory
 
@@ -454,7 +490,7 @@ end:
 | the ROM | It can't change itself |
 | the RAM | It is as fast as in the ROM. The stack is there too, from `RAM+0` up, so the copy has to be out of its way, and of your variables |
 | the TRAM | It is a tick slower than in the RAM, and it waits for each page that isn't in the cache. Without a cache, each instruction takes about a whole turn of the memory: the next word goes by while the CPU is still busy with the last one, and it has to wait for it to come around again. With 64 words that is 1.6 seconds, and with 512, almost 13 |
-| the screen, or where there is nothing | It reads 0, which is `HALT`, and stops |
+| the screen, the decimal digits, or where there is nothing | It reads 0, which is `HALT`, and stops |
 
 ## Programs of parser_ai.py
 
@@ -506,7 +542,8 @@ program = sm.assemble(open("program.asm").read())
 cpu = sm.CpuEmulator(program, ram_words=32, tram_words=64, screen=(16, 2))
 while cpu.step():
     print(f"{cpu.pc:04X}", cpu.registers, cpu.carry)
-print(cpu.text())   # the screen. cpu.ram and cpu.tram are the memories, and cpu.ticks how long it took
+print(cpu.text())   # the screen. cpu.ram, cpu.tram and cpu.digits have what is in the other devices
+print(cpu.ticks)    # how long it took
 ```
 
 It starts with zeros everywhere and doesn't count what the CPU waits for the timer memory.
