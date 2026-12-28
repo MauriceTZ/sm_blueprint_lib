@@ -114,6 +114,8 @@ _TINY_DOTS = ((".", 3.5), ("\u2e33", 10.5), ("\u00b7", 17.5))
 # one. It is made of combining marks, which take no width and can be drawn over a blank: a double vertical line and
 # the one that fits in it, 12x8 px, 4 times 8 px apart. Each mark goes twice, so their soft edges don't show
 _TINY_CURSOR = ("\u2006".join(["\u0348\u0348\u0329\u0329"] * 4), -7)
+# Blocks from the left end of their bezel to the window: 3 that stick out, with the signs inside, and one level with it
+_TINY_SIDE = 4
 
 
 @dataclass
@@ -309,22 +311,25 @@ def _lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight
 def _tiny_lcd_module(pos, bits, cursor, text_width, text_height, backlight, backlight_color):
     """The same as _lcd_module, but as small as its pins allow: they are side by side, and the board has no holes. The
     text is centered on a sign at pos, or half a block over it if the window is an odd number of blocks tall. The left
-    side of the bezel, 3 blocks wide, hides Small signs up to a block over or under pos."""
+    end of the bezel, 3 blocks wide, hides Small signs up to a block over or under pos."""
     pins = [f"D{b}" for b in reversed(range(8))] + ["E"] + ["CUR"] * cursor + [f"A{b}" for b in reversed(range(bits))]
     # Everything is centered on the block at pos.x + 1: odd widths
     middle = pos.x + 1
     win_w, win_h = math.ceil(text_width + 1) | 1, math.ceil(text_height + 0.6)
     win_x, win_z = middle - win_w // 2, pos.z + 1 - win_h // 2
-    half = max(win_w // 2 + 3, len(pins) // 2) + 1  # of the board
+    left, right = win_x - _TINY_SIDE, win_x + win_w + _TINY_SIDE  # of the bezel
+    half = max(right - middle - 1, len(pins) // 2) + 1  # of the board
     board_x, board_z, board_w, board_h = middle - half, win_z - 5, 2 * half + 1, win_h + 7
 
-    # From the front: the bezel fills y - 2 and y - 1, the window, the signs and the pins y - 1, and the board y. The
-    # text of the signs shows right in front of the window. The bezel can't be level with it: seen in game, the
-    # screen of a sign shows through a block that is no deeper than it
+    # From the front: the ends of the bezel fill y - 2 and y - 1, the rest of it, the window, the signs and the pins
+    # y - 1, and the board y. The text of the signs shows right in front of the window. The bezel is level with it all
+    # around: a block that stuck out would cover the last row for who looks from below. Its ends can't be: seen in
+    # game, the screen of a sign shows through a block that is no deeper than it
     y = pos.y
     window = backlight((win_x, y - 1, win_z), backlight_color, (win_w, 1, win_h))
-    parts = [PlasticBlock((x, y - 2, win_z), _BEZEL_COLOR, (3, 2, win_h)) for x in (win_x - 3, win_x + win_w)]
-    parts += [PlasticBlock((win_x - 3, y - 2, z), _BEZEL_COLOR, (win_w + 6, 2, 1)) for z in (win_z - 1, win_z + win_h)]
+    parts = [PlasticBlock((x, y - 2, win_z - 1), _BEZEL_COLOR, (3, 2, win_h + 2)) for x in (left, right - 3)]
+    parts += [PlasticBlock((x, y - 1, win_z), _BEZEL_COLOR, (1, 1, win_h)) for x in (win_x - 1, win_x + win_w)]
+    parts += [PlasticBlock((win_x - 1, y - 1, z), _BEZEL_COLOR, (win_w + 2, 1, 1)) for z in (win_z - 1, win_z + win_h)]
     parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 1, board_h)))
 
     # The pins are the gates of the inputs, NOR over OR, on the lower edge of the board
@@ -335,16 +340,16 @@ def _tiny_lcd_module(pos, bits, cursor, text_width, text_height, backlight, back
               spots("CUR")[1] if cursor else None)
 
     # Their labels, right over them and a block under the bezel, which would hide them from above: all in one sign,
-    # inside its left side. In px, from its center, the text starts half the width of its letters to the left
+    # inside its left end. In px, from its center, the text starts half the width of its letters to the left
     px, line = PX_BLOCKS["small"], LINE_BLOCKS["small"]
     widths = [sum(_LETTER_PX.get(char, CELL_PX) for char in pin) for pin in pins]
     at, names = -sum(widths) / 2, ""
     for pin, width in zip(pins, widths):
-        edge = round((pin_x[pin] + 0.5 - (win_x - 1.5)) / px - width / 2)
+        edge = round((pin_x[pin] + 0.5 - (left + 1.5)) / px - width / 2)
         names += _blanks(edge - at) + pin
         at = edge + width
     lines_up = round(2 * (win_z + 1.1 - (board_z + 2.5)) / line)  # empty lines push it down; capitals are 0.1 higher
-    parts.append(SmallDigitalSign((win_x - 3, y, win_z), "FFFFFF", "\n" * lines_up + names))
+    parts.append(SmallDigitalSign((left, y, win_z), "FFFFFF", "\n" * lines_up + names))
     return window, parts, inputs, (Pos(board_x, y + 2, board_z), board_w, board_h)
 
 
@@ -426,14 +431,14 @@ def _large_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight, b
 
 
 def _tiny_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight):
-    """The _Layout of a screen with tiny pixels, with a sign for each one. The signs are inside the bezel, next to
-    the window, in 3 spots, one over another."""
+    """The _Layout of a screen with tiny pixels, with a sign for each one. The signs are inside the left end of the
+    bezel, in 3 spots, one over another."""
     width, height = _size(ncols, nrows, cursor)
     px, sixth = PX_BLOCKS["small"], LINE_PX / 6
     pixel = _TINY_PITCH * px, 2 / 3 * sixth * px
     window, others, spots, behind = _tiny_lcd_module(pos, bits, cursor, width * pixel[0], height * pixel[1],
                                                      backlight, MODULE_COLORS[module][0])
-    sign_pos = Pos(window.pos.x - 3, pos.y, pos.z)
+    sign_pos = Pos(window.pos.x - _TINY_SIDE, pos.y, pos.z)
     # The game centers a text on what it draws, so blanks before it move its middle exactly their width. There
     # are always enough of them for the text to be in the small font
     first = round((pos.x - sign_pos.x) / px - (width - 1) / 2 * _TINY_PITCH)  # to the middle of the first column
@@ -457,7 +462,7 @@ def _tiny_layout(pos, ncols, nrows, bits, strokes, cursor, module, backlight):
                       for stroke in strokes for x, y in _pixels(stroke)])
         if cursor:
             draws[k].append(sign(under // 3 * 2 + round((_TINY_DOTS[0][1] - bar_height) / sixth), left + 2, bar))
-    weld_pos = Pos(window.pos.x - 2, pos.y, pos.z)  # in the core of the bezel
+    weld_pos = sign_pos + (1, 0, 0)  # in the core of the end of the bezel
     return _Layout(draws, window, others, spots, weld_pos, behind, pixel)
 
 

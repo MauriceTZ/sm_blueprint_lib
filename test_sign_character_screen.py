@@ -394,7 +394,7 @@ def test_tiny_pixels():
         for sign in signs:
             spots.add((sign.pos.x - window.pos.x, sign.pos.y, sign.pos.z - 10))
             small &= max(sum(GAME_PX[c] for c in line if c.isspace()) for line in sign.text.split("\n")) > 186
-        check(small and spots <= {(-3, 0, up) for up in (-1, 0, 1)}, f"{label}: all in the small font, next to the window: {spots}")
+        check(small and spots <= {(-4, 0, up) for up in (-1, 0, 1)}, f"{label}: all in the small font, a block away from the window: {spots}")
         [(first, width)] = origins if len(origins) == 1 else [(0, 99)]
         check(width <= across, f"{label}: even columns, with dots {width} px wide")
         check(all(len(found) == 1 for found in rows.values()), f"{label}: the dots of a row at the same height")
@@ -435,7 +435,7 @@ def test_tiny_module():
             parts, weld = bp.bodies[0].childs, options.get("doglitchweld", True)
             spots = {(g.pos.x, g.pos.y, g.pos.z) for g in screen.logic}
             check(len(spots) == (1 if weld else len(screen.logic)), f"{label}: logic in {len(spots)} spots")
-            # The signs share blocks between them, inside the left side of the bezel and with a block of it in front, and so
+            # The signs share blocks between them, inside the left end of the bezel and with a block of it in front, and so
             # does the glitch-welded logic
             [tags] = [p for p in screen.module if isinstance(p, SmallDigitalSign)]
             signs = [tags, *screen.signs.flat, *(screen.cursor_signs.flat if screen.cursor else [])]
@@ -447,8 +447,13 @@ def test_tiny_module():
             filled = Counter(cell for p in parts if id(p) not in piled for cell in cells_of(p))
             check(max(filled.values()) == 1, f"{label}: parts overlap")
             check_inputs(screen, filled, piled, label, options.get("cursor", True), options.get("switches", True))
-            check(not [cell for cell in cells_of(screen.backdrop) if any((cell[0], j, cell[2]) in filled for j in range(cell[1] - 9, cell[1]))],
-                  f"{label}: something in front of the window")
+            # Nothing covers the text for who looks from below or from a side: what sticks out is far enough from the window
+            window = screen.backdrop
+            for x, y, z in filled:
+                out = window.pos.y - y  # blocks
+                beside = max(window.pos.x - x - 1, x - window.pos.x - window.bounds.x)
+                over = max(window.pos.z - z - 1, z - window.pos.z - window.bounds.z)
+                check(out <= 0 or beside >= out or over >= 3 * out, f"{label}: the block at {(x, y, z)} covers the window")
             [board] = [p for p in blocks if p.pos.y == 5]
             behind = {(x, z) for x, _, z in cells_of(board)}
             over = [p for p in parts if not {(x, z) for x, _, z in cells_of(p)} <= behind]
