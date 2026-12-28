@@ -1,4 +1,5 @@
 """Assembler of the CPU in prebuilds/von_neumann_cpu.py, and an emulator to try its programs without the game.
+docs/cpu_assembler.md is the guide for writing them, with examples.
 
 The CPU has 8 registers of 16 bits, r0-r7, and a single memory for everything: the program, its data, the stack and the
 screen share 65536 addresses with 16 bits in each one. The highest bits of an address choose the device:
@@ -113,7 +114,7 @@ def assemble(source: str) -> Program:
         tokens = [token for token in _TOKEN.findall(text) if not token.startswith("#")]
         while tokens and tokens[0].endswith(":"):
             name = tokens.pop(0)[:-1]
-            if not name or name in labels or name in _DEVICES or _register(name) is not None:
+            if not name or name in labels or name in _DEVICES or _register(name) is not None or _is_number(name):
                 raise SyntaxError(f"line {number}: {name!r} can't be a label, or is one already")
             labels[name] = None
             pending.append(name)
@@ -135,7 +136,7 @@ def assemble(source: str) -> Program:
             if name == ".asciiz":
                 if len(line.args) != 1 or len(line.args[0]) != 1 or line.args[0][0][0] != '"':
                     raise SyntaxError(f'line {number}: .asciiz takes a "text"')
-                line.args = [[str(ord(char))] for char in ast.literal_eval(line.args[0][0])] + [["0"]]
+                line.args = [[str(ord(char))] for char in _characters(line.args[0][0], number)] + [["0"]]
             line.size = len(line.args)
         for label in pending:
             labels[label] = line
@@ -175,6 +176,22 @@ def _register(name):
     return int(name[1]) if re.fullmatch("[rR][0-7]", name) else None
 
 
+def _is_number(text):
+    try:
+        int(text, 0)
+    except ValueError:
+        return False
+    return True
+
+
+def _characters(quoted, number):
+    """What is written in quotes, with escapes such as \\n."""
+    try:
+        return ast.literal_eval(quoted)
+    except SyntaxError:
+        raise SyntaxError(f"line {number}: there is a wrong \\ in {quoted}") from None
+
+
 def _arguments(tokens, number):
     """The arguments of a line, each one as the list of terms that it adds up. Commas are optional between them."""
     args, joined = [], False
@@ -205,12 +222,14 @@ def _value(line, terms, names):
         elif term in names:
             total += names[term]
         elif term[0] == "'":
-            total += ord(ast.literal_eval(term))
+            char = _characters(term, line.number)
+            if len(char) != 1:
+                raise SyntaxError(f"line {line.number}: {term} should be a single character")
+            total += ord(char)
+        elif _is_number(term):
+            total += int(term, 0)
         else:
-            try:
-                total += int(term, 0)
-            except ValueError:
-                raise SyntaxError(f"line {line.number}: {term!r} isn't a number, a register or a label") from None
+            raise SyntaxError(f"line {line.number}: {term!r} isn't a number, a register or a label")
     if not -0x8000 <= total <= 0xFFFF:
         raise SyntaxError(f"line {line.number}: {total} doesn't fit in 16 bits")
     return total & 0xFFFF, register

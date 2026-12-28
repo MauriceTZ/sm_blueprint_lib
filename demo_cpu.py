@@ -1,6 +1,6 @@
 """A 16 bit CPU that reads its program from memory (sm.von_neumann_cpu). The program, the RAM, the timer memory and the
-screen share the same addresses, and the highest bits of each one choose the device: see the map, the instructions and
-the syntax in src/sm_blueprint_lib/assembler.py.
+screen share the same addresses, and the highest bits of each one choose the device. How to write programs, with all the
+instructions, is in docs/cpu_assembler.md.
 
 Run it from the repository root:
     python demo_cpu.py                -> blueprints "CPU hello" and "CPU test"
@@ -226,8 +226,8 @@ a program:
       HALT
   .segment rom
   text: .asciiz "Hello"
-the names of parser_ai.py also work: PUTCHAR r3, r2 is STORE r3, SCREEN+r2. The rest of the
-instructions and the map of the memory are at the top of src/sm_blueprint_lib/assembler.py.
+the names of parser_ai.py also work: PUTCHAR r3, r2 is STORE r3, SCREEN+r2. The guide with all the
+instructions, the map of the memory and more examples is docs/cpu_assembler.md.
 
 examples:
   python demo_cpu.py program.asm --list

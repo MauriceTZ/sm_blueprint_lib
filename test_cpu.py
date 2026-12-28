@@ -1,10 +1,13 @@
 """Checks the CPU that reads its program from memory, without the game (python test_cpu.py): the assembler, the
-emulator, and the circuit, which is simulated side by side with the emulator."""
+emulator, the circuit, which is simulated side by side with the emulator, and what docs/cpu_assembler.md says."""
 import contextlib
 import io
 import json
 import random
+import re
 from collections import Counter
+from itertools import product, takewhile
+from pathlib import Path
 
 from demo_cpu import HELLO, number, self_test, wrong_characters
 from src.sm_blueprint_lib import *
@@ -95,6 +98,8 @@ def test_words():
             (".text 5", "Data is"), (".asciiz 5", 'takes a "text"'), (".word r1", "can't be a register"),
             ("LOAD r1, 5+r2", "multiple of 16"), ("LOAD r1, r3+r2", "only one register"), ("SET r1, 5+", "a +"),
             ("SET + r1, 5", "a +"), ("JC r1", "JC only goes"), ("JC RAM", "JC only goes"),
+            ("5: HALT", "can't be a label"), ("SET r1, 'ab'", "line 1: 'ab' should be a single character"),
+            ('.asciiz "a\\x"', "line 1: there is a wrong \\"),
             (".word 1\n" * 4096, "only 4096")):
         try:
             assemble(text)
@@ -702,9 +707,79 @@ def test_limits():
     check(number(sim, cpu.ram[0]) == 5, "the largest program doesn't run")
 
 
+# ---------------------------------------------------------------------------
+# The guide
+# ---------------------------------------------------------------------------
+
+def test_guide():
+    """The programs of docs/cpu_assembler.md show what it says, and its tables are right."""
+    guide = (Path(__file__).parent / "docs" / "cpu_assembler.md").read_text(encoding="utf-8")
+
+    def table(titles):
+        """The cells of each row of the table with those titles."""
+        lines = guide.split(f"{titles}\n")[1].split("\n")[1:]
+        return [[cell.strip() for cell in line[1:-1].split("|")] for line in takewhile(bool, lines)]
+
+    def quoted(text):
+        return re.findall("`(.+?)`", text)
+
+    programs = 0
+    blocks = re.findall(r"^```(\w+)\n(.*?)^```$", guide, re.S | re.M)
+    for (kind, source), (after, shown) in zip(blocks, blocks[1:]):
+        if kind == "gas" and after != "text":  # a piece of a program
+            assemble(f"{source}\nthere:")
+        elif kind == "gas":
+            programs += 1
+            differs, emulator = follow(source, tram=64, screen=(16, 2), limit=1000)
+            check(differs is None, f"program {programs} of the guide: {differs}")
+            check(emulator.halted and emulator.text() == "\n".join(re.findall(r"\|(.*)\|", shown)),
+                  f"program {programs} of the guide shows {emulator.text()!r}")
+    check(programs == 3, f"{programs} programs in the guide")
+
+    for condition, code in table("| if | write |"):
+        condition = condition.replace("`", "").translate({ord("="): "==", ord("≠"): "!=", ord("≥"): ">="})
+        for r1, r2 in product((0, 1, 9, 10, 11, 0x7FFF, 0x8000, 0xFFFF), repeat=2):
+            emulator = CpuEmulator(assemble("\n".join([f"SET r1, {r1}\nSET r2, {r2}", *quoted(code), "HALT",
+                                                      "there: SET r3, 1"])))
+            emulator.run()
+            check(emulator.registers[3] == eval(condition), f"{condition} with {r1} and {r2}")
+
+    for example, _, ticks in table("| instruction | what it does | ticks |"):
+        if ticks:
+            emulator = CpuEmulator(assemble(re.sub("value|address|label", "x", example.strip("`")) + "\nx:"))
+            emulator.step()
+            check(emulator.ticks == int(ticks), f"{example} takes {emulator.ticks} ticks")
+
+    for there, here in table("| there | here |"):
+        for example in quoted(there):
+            theirs, ours = (assemble(re.sub("value|address|position", "7", text)).words
+                            for text in (example, *quoted(here)))
+            check(theirs == ours, f"{example} is not {here}")
+
+    # Where each jump goes from the ROM, and from copies of it in the RAM and in the timer memory
+    for examples, coded, where, ticks in table("| with `label` at `0x0025` | words | where it goes | ticks |"):
+        for example, words in zip(quoted(examples), quoted(coded)):
+            size = len(words.split())
+            program = assemble(f"{example}\n.word {'0, ' * (0x24 - size)}0\nlabel:")
+            check(words == " ".join(f"{word:04X}" for word in program.words[:size]), f"the words of {example}")
+            goes = []
+            for device in (ROM, RAM, TRAM):
+                emulator = CpuEmulator(program, 64, 64)
+                emulator.ram[:0x25] = emulator.tram[:0x25] = program.words[:0x25]
+                emulator.pc, emulator.carry = device, True
+                emulator.registers[:2] = 0x30, 0x8021
+                emulator.ram[0x2F] = 0x8021  # the last word of the stack
+                for _ in range(size):
+                    emulator.step()
+                goes.append(emulator.pc)
+            said = [int(address, 16) for address in re.findall("`(0x.+?)`", where)] or [0x8021]
+            check(goes == (said if len(said) > 1 else said * 3), f"{example} goes to {goes}")
+            check(emulator.ticks == int(ticks), f"{example} takes {emulator.ticks} ticks")
+
+
 if __name__ == "__main__":
     for test in (test_words, test_emulator, test_programs, test_random, test_start, test_timer_memory, test_cache,
-                 test_devices, test_layout, test_labels, test_limits):
+                 test_devices, test_layout, test_labels, test_limits, test_guide):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")
