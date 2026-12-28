@@ -249,6 +249,28 @@ The bodies of the signs and the logic, glitch-welded as `midi_converter` does wi
 
 Those are the fewest signs that can show any of those characters anywhere, and the cursor. `python test_sign_character_screen.py` simulates writes and checks the layout; `python demo_sign_lcd.py` builds a 16x2 screen with tiny pixels to try in game (`--pixels large` for large ones, and `--help` for the rest of its options).
 
+#### Decimal digits of a number (BCD)
+`binary_to_bcd` finds the decimal digits of a binary number, with 4 bits each, and `bcd_to_binary` the number that some digits make:
+```python
+to_digits = sm.binary_to_bcd(bp, 16)            # numbers of 16 bits have 5 digits
+sm.connect(number_bits, to_digits.number)       # 16 gates or switches, bit 0 first
+sm.connect(button, to_digits.start)             # when it turns on, the conversion starts
+sm.connect(to_digits.digits[0], units_display)  # 4 gates per digit, the units first. They stay until the next time
+sm.connect(to_digits.done, something_else)      # on for a tick, when the digits are there
+
+to_number = sm.bcd_to_binary(bp, 16, pos=(0, 20, 0))
+sm.connect(digit_bits, to_number.digits)        # [digit][bit], also the units first
+sm.connect(button, to_number.start)             # and to_number.number has the result
+```
+| 16 bits | ticks | parts | with `hold=False` |
+|---|---|---|---|
+| `binary_to_bcd` | 37 | 177 | 35 ticks and 135 parts |
+| `bcd_to_binary` | 52 | 173 | 52 ticks and 139 parts |
+
+Both of them are the double dabble algorithm. To find the digits, they start at 0, and for each bit of the number, from the highest one on, all of them are doubled at once, with the bit added to the units. That takes 2 ticks. To find the number, the digits are halved, and the bits come out of the units, in 3 ticks each. The logic of a digit is 12 gates, or 14 on the way back, and it needs no memory, as the digits are pulses that go round those gates.
+
+`hold=False` leaves out the gates that keep the result, which is then there just while `done` is on. `precreated_inputs` takes what is to be converted from gates that you already have. They go up to 128 bits. `python demo_bcd.py` builds both of them with switches, a button and signs that show the digits, and `python test_bcd.py` tries them in a simulation.
+
 #### CPU with its program in memory
 `von_neumann_cpu` builds a 16 bit CPU that reads its instructions from memory. `parser_ai.py` makes a thread of gates for each line of a program; here there is one for each type of instruction, and a longer program just takes one more gate per word. The program, the RAM, the timer memory and the screen share the same addresses, and the highest bits of each address choose the device:
 

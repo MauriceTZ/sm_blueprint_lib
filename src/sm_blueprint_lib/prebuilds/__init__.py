@@ -1,5 +1,6 @@
 from .adder import *
 from .barrel_shifter import *
+from .bcd import *
 from .clock40hz import *
 from .comparator import *
 from .counter import *
