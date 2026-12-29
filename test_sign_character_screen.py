@@ -1,10 +1,14 @@
 """Checks sm.sign_character_screen and the LCD font without the game (python test_sign_character_screen.py)."""
 import random
 import re
+import sys
 from collections import Counter
+from contextlib import redirect_stdout
+from io import StringIO
 
 from numpy import ndenumerate, ndindex
 
+import demo_sign_lcd
 from src.sm_blueprint_lib import *
 from src.sm_blueprint_lib.prebuilds.screens.sign_character_screen import _BLANK_PX, _LETTER_PX, _blanks, _raised
 from builtins import id  # the library's * import hides it with a module
@@ -454,6 +458,11 @@ def test_tiny_module():
                 beside = max(window.pos.x - x - 1, x - window.pos.x - window.bounds.x)
                 over = max(window.pos.z - z - 1, z - window.pos.z - window.bounds.z)
                 check(out <= 0 or beside >= out or over >= 3 * out, f"{label}: the block at {(x, y, z)} covers the window")
+            # Nor do the signs show: they have something on every side, or other signs
+            hidden = set().union(*(cells_of(p) for p in signs))
+            bare = [cell for cell in hidden for axis in range(3) for side in (-1, 1)
+                    if tuple(c + side * (k == axis) for k, c in enumerate(cell)) not in hidden | filled.keys()]
+            check(not bare, f"{label}: the signs show at {bare[:3]}")
             [board] = [p for p in blocks if p.pos.y == 5]
             behind = {(x, z) for x, _, z in cells_of(board)}
             over = [p for p in parts if not {(x, z) for x, _, z in cells_of(p)} <= behind]
@@ -612,8 +621,25 @@ def test_cursor():
         check(wrong_pixels(sim, screen, ["8" * ncols] + [" " * ncols] * (nrows - 1)) == 0, f"{label}: the text stays")
 
 
+def test_demo():
+    """The blueprints of demo_sign_lcd.py pass its own checks, which are done before saving them."""
+    real = demo_sign_lcd.save, sys.argv
+    demo_sign_lcd.save = lambda name, bp: None
+    try:
+        for options in ("", "--module green --no-switches --no-cursor", "--spread --cols 5 --rows 1 --charset digits",
+                        "--pixels large --charset digits", "--pixels large --module none --cols 5 --charset digits"):
+            sys.argv = ["demo_sign_lcd.py", *options.split()]
+            try:
+                with redirect_stdout(StringIO()):
+                    demo_sign_lcd.main()
+            except AssertionError as error:
+                check(False, f"demo_sign_lcd.py {options}: {error}")
+    finally:
+        demo_sign_lcd.save, sys.argv = real
+
+
 if __name__ == "__main__":
-    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_tiny_pixels, test_tiny_module, test_colors, test_start, test_writes, test_timing, test_cursor):
+    for test in (test_font, test_minimum, test_texts, test_parts, test_layout, test_module, test_tiny_pixels, test_tiny_module, test_colors, test_start, test_writes, test_timing, test_cursor, test_demo):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")

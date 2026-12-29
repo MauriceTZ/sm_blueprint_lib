@@ -322,18 +322,26 @@ def _tiny_lcd_module(pos, bits, cursor, text_width, text_height, backlight, back
     board_x, board_z, board_w, board_h = middle - half, win_z - 5, 2 * half + 1, win_h + 7
 
     # From the front: the ends of the bezel fill y - 2 and y - 1, the rest of it, the window, the signs and the pins
-    # y - 1, and the board y. The text of the signs shows right in front of the window. The bezel is level with it all
-    # around: a block that stuck out would cover the last row for who looks from below. Its ends can't be: seen in
-    # game, the screen of a sign shows through a block that is no deeper than it
+    # y - 1, and the board y and what is left of y - 1. The text of the signs shows right in front of the window. Only
+    # the ends of the bezel stick out from it: any other block would cover the last row for who looks from below. They
+    # have to, because, seen in game, a sign shows through a block that ends where it does: its screen from the front,
+    # and its case from below. So the signs have a block in front, and the board all around
     y = pos.y
     window = backlight((win_x, y - 1, win_z), backlight_color, (win_w, 1, win_h))
     parts = [PlasticBlock((x, y - 2, win_z - 1), _BEZEL_COLOR, (3, 2, win_h + 2)) for x in (left, right - 3)]
     parts += [PlasticBlock((x, y - 1, win_z), _BEZEL_COLOR, (1, 1, win_h)) for x in (win_x - 1, win_x + win_w)]
     parts += [PlasticBlock((win_x - 1, y - 1, z), _BEZEL_COLOR, (win_w + 2, 1, 1)) for z in (win_z - 1, win_z + win_h)]
-    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 1, board_h)))
 
     # The pins are the gates of the inputs, NOR over OR, on the lower edge of the board
     pin_x = {pin: middle - (len(pins) - 1) // 2 + k for k, pin in enumerate(pins)}
+    first, after, end = pin_x[pins[0]], pin_x[pins[-1]] + 1, board_x + board_w
+    parts.append(PlasticBlock((board_x, y, board_z), _BOARD_COLOR, (board_w, 1, board_h)))
+    for x, to, z, height in ((board_x, end, win_z + win_h + 1, 1),  # over the bezel
+                             (board_x, left, win_z - 1, win_h + 2), (right, end, win_z - 1, win_h + 2),  # beside it
+                             (board_x, end, board_z + 2, 2),  # under it, with the labels
+                             (board_x, first, board_z, 2), (after, end, board_z, 2),  # beside the pins
+                             (pin_x["E"], pin_x["E"] + 1 + cursor, board_z + 1, 1)):  # over those with one gate
+        parts.append(PlasticBlock((x, y - 1, z), _BOARD_COLOR, (to - x, 1, height)))
     def spots(pin):
         return [Pos(pin_x[pin], y, board_z + row) for row in (1, 0)]
     inputs = ([spots(f"D{b}") for b in range(8)], [spots(f"A{b}") for b in range(bits)], spots("E")[1],

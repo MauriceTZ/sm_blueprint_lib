@@ -31,7 +31,8 @@ Seen in game:
   writing on a screen just placed, and don't count on what a circuit does in its first ticks.
 - Signs at three heights, and empty lines above or below a dot, put rows of pixels where the font
   says, within a tenth of its px (measured with dots of 9x11.2 px made of combining marks).
-- The screen of a sign shows through a block that is no deeper than the sign, so the bezel sticks out.
+- A sign shows through a block that ends where it does: its screen from the front, so the bezel sticks out
+  there, and its case from below, so in the tiny module the board is around the signs.
 - With a counter wired to the pins (--no-switches) that writes the 256 codes, one every 6 ticks, all
   of them come out right, with the cursor under each one. In a video of it, every frame is, pixel by
   pixel, what LogicSimulator says, also while a character is being written.
@@ -213,14 +214,15 @@ def check_large_texts(screen, dot):
 
 
 def check_tiny_texts(screen):
-    """Tiny pixels: a sign for each one, all inside the left side of the bezel, at up to three heights."""
+    """Tiny pixels: a sign for each one, all inside the left end of the bezel, at up to three heights."""
     signs, extra, window = list(screen.signs.flat), "", screen.backdrop.pos
     assert all(len(stroke) == 1 for stroke in screen.strokes), "a sign with more than a pixel"
     assert all(len(s.text.split()) == 1 for s in signs), "a sign that draws more than a dot"
     if screen.cursor:
         signs, extra = signs + list(screen.cursor_signs.flat), " and 1 for the cursor"
     spots = {(s.pos.x, s.pos.y, s.pos.z) for s in signs}
-    assert len(spots) <= 3 and {spot[:2] for spot in spots} == {(window.x - 3, window.y + 1)}, "signs out of the bezel"
+    end = min(part.pos.x for part in screen.module if isinstance(part, PlasticBlock) and part.bounds.y == 2)
+    assert len(spots) <= 3 and {spot[:2] for spot in spots} == {(end, window.y + 1)}, "signs out of the bezel"
     lines, chars = max(s.text.count("\n") + 1 for s in signs), max(len(s.text) for s in signs)
     print(f"  texts: {len(screen.strokes)} signs per character{extra}, in {len(spots)} spots one over another, with up "
           f"to {lines} lines and {chars} characters")
