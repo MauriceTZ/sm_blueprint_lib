@@ -531,7 +531,7 @@ If the program assembles but doesn't do what it should, look for these:
 - A `PUSH` without its `POP`, so `RET` went to a wrong address.
 - `r0` was used for something else.
 
-To find out where it is, `python demo_cpu.py program.asm --list` shows the address of each line and its words. In game, the yellow row of the panel is the address of the next instruction, so after a `HALT` it has the one that follows it. The blue rows are `r0` to `r7`, from the top down, with the highest bit on the left.
+To find out where it is, `python demo_cpu.py program.asm --list` shows the address of each line and its words. In game, the yellow row of the panel is the address of the next instruction, so after a `HALT` it has the one that follows it. The blue rows are `r0` to `r7`, from the top down, with the highest bit on the left. With `--spread`, the panel also shows the [three buses](../README.md#cpu-with-its-program-in-memory): each address that the program uses, and what each instruction reads and changes. But that is there just for a tick.
 
 A program can also run in Python, without the game or the circuit, and instruction by instruction:
 
