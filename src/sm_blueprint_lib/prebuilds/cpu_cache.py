@@ -48,8 +48,8 @@ class CachedTram:
             raise ValueError(f"cache must be 2, 4 or 8 pages of 2, 4 or 8 words, got {(frames, page_words)}")
         pages = words // page_words
         if words != pages * page_words or pages & pages - 1 or not 8 <= pages <= _MAX_PAGES:
-            raise ValueError(f"with pages of {page_words} words, tram_words must be a power of 2 from "
-                             f"{8 * page_words} to {_MAX_PAGES * page_words}, got {words}")
+            raise ValueError(f"with a cache of pages of {page_words} words, tram_words must be a power of 2 from "
+                             f"{8 * page_words} to {_MAX_PAGES * page_words}, got {words}. Without it, from 8 to 512")
         self.c, self.lines = c, lines
         inside, page_bits, frame_bits = (int(math.log2(count)) for count in (page_words, pages, frames))
 

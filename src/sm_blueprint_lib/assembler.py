@@ -1,4 +1,5 @@
 """Assembler of the CPU in prebuilds/von_neumann_cpu.py, and an emulator to try its programs without the game.
+docs/cpu_assembler.md is the guide for writing them, with examples.
 
 The CPU has 8 registers of 16 bits, r0-r7, and a single memory for everything: the program, its data, the stack and the
 screen share 65536 addresses with 16 bits in each one. The highest bits of an address choose the device:
@@ -6,8 +7,10 @@ screen share 65536 addresses with 16 bits in each one. The highest bits of an ad
     ROM     0x0000   the program, from address 0 on, and the data of its rom segment right after it
     RAM     0x1000   fast memory. The stack is here: r0 is its pointer, which starts at 0, and it grows up
     SCREEN  0x2000   an address per position, row by row. Storing a character's code there shows it
-    TRAM    0x8000   timer memory: many words in few parts, but the CPU has to wait for each one. With a cache it just
-                     waits for the pages that aren't in it
+    BCD     0x7000   5 decimal digits, an address for each one, the units first. BCD+'0' and BCD+' ' give their characters
+    BIN     0x7008   the number that those digits make. Storing one there changes them, so it is a converter both ways
+    TRAM    0x8000   timer memory: many words in few parts, with a cache. The CPU has to wait for the pages that aren't
+                     in it or, if it's left out, for each word
 
 A device repeats all over its part of the memory: with 32 words of RAM, 0x1020 is 0x1000 again. The rest reads 0.
 
@@ -20,8 +23,8 @@ Instructions. An address or a value is a number, a label, a register, or the sum
                           go there                    HALT                 stop
     JUMP address          go there                    JC label             go there if C is on
 C is on if the last ADD went over 65535, or if the last SUB went under 0 (its first number was the smallest one).
-ROM, RAM, SCREEN and TRAM are the first address of each device, so `STORE r1, SCREEN+r2` writes a character at the
-position in r2. In such a sum the number and the register are joined bit by bit, so the number has to end in 4 zeros,
+ROM, RAM, SCREEN, BCD, BIN and TRAM are the first address of each device, so `STORE r1, SCREEN+r2` writes a character at
+the position in r2. In such a sum the number and the register are joined bit by bit, so the number has to end in 4 zeros,
 and 1s of both in the same place don't add up: use the start of a device or of a table that is aligned.
 
 Names of the CPU of parser_ai.py also work. Its instructions for each memory are the same LOAD and STORE with the start
@@ -42,10 +45,10 @@ import ast
 import re
 from dataclasses import dataclass, field
 
-__all__ = ["ROM", "RAM", "SCREEN", "TRAM", "Program", "assemble", "CpuEmulator"]
+__all__ = ["ROM", "RAM", "SCREEN", "BCD", "BIN", "TRAM", "Program", "assemble", "CpuEmulator"]
 
-ROM, RAM, SCREEN, TRAM = 0x0000, 0x1000, 0x2000, 0x8000
-_DEVICES = {"ROM": ROM, "RAM": RAM, "SCREEN": SCREEN, "TRAM": TRAM}
+ROM, RAM, SCREEN, BCD, BIN, TRAM = 0x0000, 0x1000, 0x2000, 0x7000, 0x7008, 0x8000
+_DEVICES = {"ROM": ROM, "RAM": RAM, "SCREEN": SCREEN, "BCD": BCD, "BIN": BIN, "TRAM": TRAM}
 
 # The instructions, bits 15-12 of a word. The circuit counts on how they are grouped:
 # - bit 14 on: they read register A, or it doesn't matter
@@ -59,6 +62,7 @@ _USES_B = 1 << 11
 _TICKS = {MOVE: 9, LOAD: 15, POP: 12, ADD: 14, SUB: 14, STORE: 15, JC: 10, PUSH: 12, CALL: 16, GOTO: 16, EXT: 9,
           JUMP: 10}
 _RET_TICKS = 21
+_BIN_TICKS = {LOAD: 48, STORE: 27}  # how much longer they take with BIN, which has to find the number or its digits
 
 # The other names: (instruction, start of the device that its address is in)
 _ALIASES = {"ADDI": ("ADD", None), "SUBI": ("SUB", None), "PULL": ("POP", None), "READROM": ("LOAD", ROM),
@@ -113,7 +117,7 @@ def assemble(source: str) -> Program:
         tokens = [token for token in _TOKEN.findall(text) if not token.startswith("#")]
         while tokens and tokens[0].endswith(":"):
             name = tokens.pop(0)[:-1]
-            if not name or name in labels or name in _DEVICES or _register(name) is not None:
+            if not name or name in labels or name in _DEVICES or _register(name) is not None or _is_number(name):
                 raise SyntaxError(f"line {number}: {name!r} can't be a label, or is one already")
             labels[name] = None
             pending.append(name)
@@ -135,7 +139,7 @@ def assemble(source: str) -> Program:
             if name == ".asciiz":
                 if len(line.args) != 1 or len(line.args[0]) != 1 or line.args[0][0][0] != '"':
                     raise SyntaxError(f'line {number}: .asciiz takes a "text"')
-                line.args = [[str(ord(char))] for char in ast.literal_eval(line.args[0][0])] + [["0"]]
+                line.args = [[str(ord(char))] for char in _characters(line.args[0][0], number)] + [["0"]]
             line.size = len(line.args)
         for label in pending:
             labels[label] = line
@@ -175,6 +179,22 @@ def _register(name):
     return int(name[1]) if re.fullmatch("[rR][0-7]", name) else None
 
 
+def _is_number(text):
+    try:
+        int(text, 0)
+    except ValueError:
+        return False
+    return True
+
+
+def _characters(quoted, number):
+    """What is written in quotes, with escapes such as \\n."""
+    try:
+        return ast.literal_eval(quoted)
+    except SyntaxError:
+        raise SyntaxError(f"line {number}: there is a wrong \\ in {quoted}") from None
+
+
 def _arguments(tokens, number):
     """The arguments of a line, each one as the list of terms that it adds up. Commas are optional between them."""
     args, joined = [], False
@@ -205,12 +225,14 @@ def _value(line, terms, names):
         elif term in names:
             total += names[term]
         elif term[0] == "'":
-            total += ord(ast.literal_eval(term))
+            char = _characters(term, line.number)
+            if len(char) != 1:
+                raise SyntaxError(f"line {line.number}: {term} should be a single character")
+            total += ord(char)
+        elif _is_number(term):
+            total += int(term, 0)
         else:
-            try:
-                total += int(term, 0)
-            except ValueError:
-                raise SyntaxError(f"line {line.number}: {term!r} isn't a number, a register or a label") from None
+            raise SyntaxError(f"line {line.number}: {term!r} isn't a number, a register or a label")
     if not -0x8000 <= total <= 0xFFFF:
         raise SyntaxError(f"line {line.number}: {total} doesn't fit in 16 bits")
     return total & 0xFFFF, register
@@ -288,14 +310,15 @@ class CpuEmulator:
     cpu = CpuEmulator(assemble(source))
     cpu.run()             until it stops, or for a number of instructions
     print(cpu.text())     what is on the screen
-    registers, pc, carry, ram, tram and screen (the codes) are what is in each place, and `ticks` how long the CPU would
-    have taken (40 per second), without what it waits for the TRAM."""
+    registers, pc, carry, ram, tram, screen (the codes) and digits (of BCD, the units first) are what is in each place,
+    and `ticks` how long the CPU would have taken (40 per second), without what it waits for the TRAM."""
 
-    def __init__(self, program: Program, ram_words: int = 32, tram_words: int = 64, screen: tuple = (16, 2)):
+    def __init__(self, program: Program, ram_words: int = 32, tram_words: int = 64, screen: tuple = (16, 2),
+                 bcd: bool = True):
         self.program, self.size = program, screen
         self.rom_words = 1 << len(program.words).bit_length()  # with a 0 after the last one, which stops it
         self.registers, self.ram, self.tram = [0] * 8, [0] * ram_words, [0] * tram_words
-        self.screen = [32] * (screen[0] * screen[1])
+        self.screen, self.digits = [32] * (screen[0] * screen[1]), [0] * 5 * bcd
         self.pc = self.extra = self.ticks = self.steps = 0
         self.carry = self.halted = False
 
@@ -312,20 +335,44 @@ class CpuEmulator:
             place = self.tram if address & TRAM else [], address & max(len(self.tram) - 1, 0)
         return place if place[1] < len(place[0]) else None
 
+    def _digits_at(self, address):
+        """Which digits an address is for: a slice of the ones of BCD, all of them for BIN, or None for other devices."""
+        if not self.digits or address >> 12 != BCD >> 12:
+            return None
+        return slice(None) if address & 8 else slice(address & 7, (address & 7) + 1)
+
     def load(self, address: int) -> int:
+        digits = self._digits_at(address)
+        if digits is not None:
+            word = sum(digit * 10 ** k for k, digit in enumerate(self.digits[digits]))
+            if address & 8:
+                return word & 0xFFFF
+            # Bits 4 and 5 come from the address, to make a character of a digit. With just the second one, a zero on the
+            # left is a blank, 0x20, and any other digit has both
+            shown = address & 0x20 and (digits.start == 0 or any(self.digits[digits.start:]))
+            return word | address & 0x30 | (0x10 if shown else 0)
         place = self._where(address)
         return place[0][place[1]] if place and place[0] is not self.screen else 0
 
     def store(self, address: int, value: int):
+        digits = self._digits_at(address)
+        if digits is not None:
+            count = len(self.digits[digits])
+            self.digits[digits] = [value // 10 ** k % 10 for k in range(5)] if address & 8 else [value & 15] * count
+            return
         place = self._where(address)
         if place and place[0] is not self.program.words:
             place[0][place[1]] = value & 0xFF if place[0] is self.screen else value
+
+    def _next(self):
+        """The word of the next instruction. A program can't run from BCD or BIN: it reads a 0 there, and stops."""
+        return self.load(self.pc) if self._digits_at(self.pc) is None else 0
 
     def step(self) -> bool:
         """Runs an instruction. False if the CPU has stopped."""
         if self.halted:
             return False
-        r, word = self.registers, self.load(self.pc)
+        r, word = self.registers, self._next()
         op, uses_b, d, a, b = word >> 12, word & _USES_B, word >> 8 & 7, word >> 5 & 7, word & 7
         self.pc = self.pc + 1 & 0xFFFF
         self.steps += 1
@@ -344,6 +391,8 @@ class CpuEmulator:
             value = word & (0x1F if op in (ADD, SUB, STORE) else 0xFF if op in (MOVE, LOAD) else 0x7FF) | self.extra
         if op & 3 != 3:
             self.extra = 0
+        if op in _BIN_TICKS and value & 8 and self._digits_at(value) is not None:
+            self.ticks += _BIN_TICKS[op]
         match op:
             case 1:
                 r[d] = value

@@ -8,7 +8,8 @@ takes no gate, as they are just more inputs of the ANDs that choose a word in ea
     tick T + 1  the lines of the address, each bit as it is and inverted, are on
     tick T + 4  the word that was read is on the bus, for a tick
 The timer memory can't answer that fast. It takes the upper half of the memory, so bit 15 tells the CPU to wait until it
-says that it has finished. With a cache (see cpu_cache.py) that is just a tick more if the word is there.
+says that it has finished. That is just a tick more if the word is in its cache (see cpu_cache.py). BIN, the number that
+the digits of BCD make, always takes the same: 27 ticks more to store it and 48 to read it (see _bcd_port).
 select_device() is for adding other devices.
 
 Instructions. Everything is a pulse of one tick that goes from gate to gate, as in parser_ai.py, but there it goes
@@ -34,14 +35,15 @@ from dataclasses import dataclass, field
 
 from numpy import array, concatenate
 
-from ..assembler import (CALL, EXT, GOTO, JC, LOAD, MOVE, POP, PUSH, RAM, ROM, SCREEN, STORE, SUB, TRAM, Program,
-                         assemble)
+from ..assembler import (_BIN_TICKS, BCD, BIN, CALL, EXT, GOTO, JC, LOAD, MOVE, POP, PUSH, RAM, ROM, SCREEN, STORE, SUB,
+                         TRAM, Program, assemble)
 from ..blueprint import Blueprint
 from ..parts import Button, LargeDigitalSign, LogicGate, SmallDigitalSign, Timer
 from ..pos import *
 from ..sign_grid import _blanks
 from ..utils import _mounted, connect, num_to_bit_list
 from .adder import cla_1tick
+from .bcd import bits_together, double_dabble, halve_digits
 from .counter import counter, counter_decrement
 from .cpu_cache import CachedTram
 from .decoder import decoder
@@ -53,6 +55,7 @@ __all__ = ["VonNeumannCPU", "von_neumann_cpu", "select_device"]
 
 _BITS = 16
 _BANK = 128  # words of ROM that share their lines: a gate takes up to 255 connections
+_DIGITS = 5  # of BCD: the ones that a number of 16 bits has
 _SIGN_WIDTH = 8  # blocks, of a LargeDigitalSign
 _GROUND_WIDTH = 104  # blocks that the rows on the ground take at most
 
@@ -74,6 +77,7 @@ class VonNeumannCPU:
     ram: list                     # the 16 XORs of each word of the RAM
     tram: tuple | CachedTram | None  # what timer_ram_multiclient returned or, with a cache, what is in cpu_cache.py
     screen: SignCharacterScreen | None
+    bcd: list | None              # the 4 XORs that hold each digit, the units first
     parts: list = field(repr=False, default_factory=list)
 
 
@@ -156,23 +160,25 @@ def _and(gate):
 
 
 def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence = (0, 0, 0), *, ram_words: int = 32,
-                    tram_words: int = 64, cache: tuple | None = None, screen: tuple | None = (16, 2),
-                    charset: str | None = None, module: str = "blue", doglitchweld: bool = True,
+                    tram_words: int = 64, cache: tuple | None = (4, 8), screen: tuple | None = (16, 2),
+                    charset: str | None = None, module: str = "blue", bcd: bool = True, doglitchweld: bool = True,
                     switches: bool = True, labels: bool = True) -> VonNeumannCPU:
     """A 16 bit CPU with its program in a ROM. Press its button to start it.
 
     program: what assemble() returns, or a source for it.
     pos: the lower left corner of the panel. The rest is over it and behind.
     ram_words: 8 to 128, a power of 2. Each word takes 48 gates. The stack is in this memory.
-    tram_words: 8 to 512, a power of 2, or 0 to leave the timer memory out. It takes about 200 parts whatever its size,
-        but an access takes that many ticks at most, and half on average.
-    cache: (pages, words) puts a RAM with the pages in use before the timer memory: 2, 4 or 8 pages of 2, 4 or 8 words.
-        What is there takes a tick more than from the RAM, so a program can also run from the timer memory. The wait
-        for a page that isn't there is of half as many ticks as pages the timer memory has, on average, and some 25
-        more. (4, 8) takes about 2500 parts more. tram_words goes then from 8 to 2048 pages: up to 16384 with pages of
-        8 words.
+    tram_words: the timer memory, a power of 2, or 0 to leave it out. It has 8 to 2048 pages of the cache: from 64 to
+        16384 words with pages of 8. All of them take about the same parts.
+    cache: (pages, words) of the RAM that is before the timer memory, with the pages in use: 2, 4 or 8 pages of 2, 4 or
+        8 words. What is there takes a tick more than from the RAM, so a program can also run from the timer memory. The
+        wait for a page that isn't there is of half as many ticks as pages the timer memory has, on average, and some
+        25 more. None leaves it out: about 2400 parts fewer than with (4, 8), but then an access takes as many ticks as
+        words the timer memory has at most, and half on average, and it can only have 8 to 512.
     screen: its columns and rows, or None to leave it out. It is a sign_character_screen with tiny pixels, and `module`
         and `charset` are its options. The fewer characters it can show, the fewer parts.
+    bcd: have the device that converts between numbers and their decimal digits, with the logic of binary_to_bcd() and
+        bcd_to_binary(). It takes 337 parts.
     doglitchweld: put the logic in a single block behind the panel. If not, on the ground behind it, a part per block,
         in rows by kind: control, instructions, bus and registers, memories, and the adder at the back.
     switches: also make the Button, on the front of `start`. Leave it off to wire your own.
@@ -183,7 +189,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     pos = check_pos(pos)
     if not isinstance(program, Program):
         program = assemble(program)
-    for name, words, most in (("ram_words", ram_words, 128), ("tram_words", 8 if cache else tram_words or 8, 512)):
+    if not tram_words:
+        cache = None
+    for name, words, most in (("ram_words", ram_words, 128),
+                              ("tram_words, without a cache,", 8 if cache else tram_words or 8, 512)):
         if words not in (8, 16, 32, 64, 128, 256, 512) or words > most:
             raise ValueError(f"{name} must be a power of 2 from 8 to {most}, got {words}")
     c = _Circuit()
@@ -235,19 +244,30 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
         done = _tram_port(c, tram, bus, late_bus, read, write)
         c.group("FETCH")
 
-    def answer(token, stores=False):
+    is_number, is_other = (c.gate(mode, [bus[bit] for bit in _NUMBER_BITS]) for mode in ("and", "nand")) if bcd \
+        else (None, None)
+
+    def answer(token, op=None):
         """A tick after the address was on the bus, a gate asks whether its device has finished. Returns the gates that
         say so, 2 ticks before the word is on the bus: one for the devices that take a fixed time, others for the timer
-        memory. `stores`: whether it was to store a word."""
+        memory and another one for BIN. `op`: LOAD or STORE, or None to read an instruction."""
         if cache:
-            return tram.answer(token, stores)
-        if not tram:
-            return [c.after(token, 1)]
-        waiting = c.gate("xor", c.gate("and", token, lines[15, 1]))
-        connect(waiting, waiting)
-        answered = c.gate("and", waiting, done)
-        connect(c.after(answered, 1), waiting)
-        return [c.gate("and", token, lines[15, 0]), answered]
+            answers = tram.answer(token, op == STORE)
+        elif tram:
+            waiting = c.gate("xor", c.gate("and", token, lines[15, 1]))
+            connect(waiting, waiting)
+            answered = c.gate("and", waiting, done)
+            connect(c.after(answered, 1), waiting)
+            answers = [c.gate("and", token, lines[15, 0]), answered]
+        else:
+            answers = [c.gate("and", token)]
+        if bcd and op:  # it doesn't wait for an instruction from BIN: it is a 0, and stops there
+            connect(is_other, answers[0])
+            if not tram:
+                answers.append(c.gate("and", token, lines[15, 1]))  # what isn't there, but is like BIN in the rest
+            late = c.gate("and", token, is_number, lines[15, 0])
+            answers.append(_unless_stopped(c, late, _BIN_TICKS[op], running))
+        return answers
 
     asked = c.gate("and", fetch, running)                                # 1
     connect(asked, [read, pc_up])                                        # 2, and the PC changes at 4
@@ -336,7 +356,7 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     c.group("LOAD", "instruction", "reads any address, and the word\ngoes to register D")
     loads = c.after(instruction(LOAD), 3)
     connect(loads, read)                                                 # 12
-    arrives = answer(c.after(loads, 2))                                  # 14
+    arrives = answer(c.after(loads, 2), LOAD)                            # 14
     for gate in arrives:
         then_fetch(gate)                                                 # 15
     connect(c.gate("or", *arrives), to_register)                         # 16
@@ -344,7 +364,7 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     c.group("STORE", "instruction", "register A goes to any address,\nalso to the ones of the screen")
     stores = c.after(instruction(STORE), 3)
     connect(stores, write)                                               # 12
-    for gate in answer(c.after(stores, 2), stores=True):                 # 14
+    for gate in answer(c.after(stores, 2), STORE):                       # 14
         then_fetch(gate)                                                 # 15
 
     c.group("PUSH", "instruction", "a register, or a number, goes to\nthe stack, and r0 goes up")
@@ -402,7 +422,8 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
                                       doglitchweld=doglitchweld, switches=False)
         screen_parts = apart.bodies[0].childs
         _screen_port(c, shown, bus, late_bus, write)
-    ram = _ram(c, ram_words, bus, late_bus, read, write)
+    ram, data = _ram(c, ram_words, bus, late_bus, read, write)
+    digits, stop = _bcd_port(c, bus, lines, data, read, write, running) if bcd else (None, None)
 
     # ---- Start -----------------------------------------------------------------------------------------------------
     c.group("START")
@@ -424,7 +445,10 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     connect(c.after(pulse, 35), decoded)    # if EXT left something, use it
     go = c.after(pulse, 46)
     connect(go, [*to_pc, ir_write])         # with 0 on the bus, the PC and the IR are 0, and the PC starts...
-    connect(c.after(go, 3), to_register)    # ...and so is register 0, which is the one that the IR chooses now
+    last = c.after(go, 3)
+    connect(last, to_register)              # ...and so is register 0, which is the one that the IR chooses now
+    if bcd:
+        connect([go, last], stop)           # what was going round there since the parts were loaded, on odd or even ticks
 
     # ---- Places ----------------------------------------------------------------------------------------------------
     held_bits = [list(bits[:, 1]) for bits, _, _ in registers]
@@ -436,12 +460,13 @@ def von_neumann_cpu(bp: Blueprint, program: Program | str, pos: Pos | Sequence =
     parts += [button] * bool(button) + signs
     bp.add(parts)
     return VonNeumannCPU(program, start, button, bus, late_bus, read, write, fetch, held_bits, list(pc), carry, ram,
-                         tram, shown, parts)
+                         tram, shown, digits, parts)
 
 
 def select_device(bp: Blueprint, cpu: VonNeumannCPU, start: int, pos: Pos | Sequence) -> tuple[LogicGate, LogicGate]:
     """To add a device to the memory of a CPU: two gates, on when it reads from the 4096 addresses that begin at `start`
-    and when it stores there. `start` is a multiple of 0x1000 that no other device has: 0x3000 to 0x7000 are free.
+    and when it stores there. `start` is a multiple of 0x1000 that no other device has: 0x3000 to 0x6000 are free, and
+    0x7000 if it doesn't have BCD.
 
     They turn on for a tick, 2 ticks after the address was on the bus. A word that is read has to turn on the gates that
     are connected to the bus a tick after that, and a word to store was on the late bus along with the address:
@@ -449,7 +474,8 @@ def select_device(bp: Blueprint, cpu: VonNeumannCPU, start: int, pos: Pos | Sequ
         connect(reads, ands), connect(switches, ands), connect(ands, cpu.bus)
         connect(cpu.late_bus, timers_of_2_ticks), connect(timers_of_2_ticks, a_register), connect(writes, its_write)"""
     pos, device = check_pos(pos), start >> 12
-    taken = {ROM >> 12, RAM >> 12, *[SCREEN >> 12] * bool(cpu.screen), *range(TRAM >> 12, 16 if cpu.tram else 0)}
+    taken = {ROM >> 12, RAM >> 12, *[SCREEN >> 12] * bool(cpu.screen), *[BCD >> 12] * bool(cpu.bcd),
+             *range(TRAM >> 12, 16 if cpu.tram else 0)}
     if start != device << 12 or device not in range(16) or device in taken:
         raise ValueError(f"start must be a multiple of 0x1000 that no other device has, got {start:#x}")
     lines, chosen = [], []
@@ -490,7 +516,8 @@ def _rom(c, words, bus, read):
 def _ram(c, words, bus, late_bus, read, write):
     """A memory of 3 gates per bit: the XOR that holds it, an AND to read it and another one to change it. To store a
     word it reads the one that was there, and the bits that differ from it are the ones to change: that takes an XOR per
-    column, instead of one more gate per bit. The old word gets to the bus too, in a tick when nobody uses it."""
+    column, instead of one more gate per bit. The old word gets to the bus too, in a tick when nobody uses it.
+    Returns the XORs of each word, and what has the late bus of 3 ticks before."""
     address = [*range(int(math.log2(words))), *range(12, 16)]
     c.group("RAM ACCESS", "memory", "chooses the word to read or to\nchange, and what to change in it", _BITS)
     lines = c.lines([bus[bit] for bit in address])                                          # 1
@@ -514,7 +541,7 @@ def _ram(c, words, bus, late_bus, read, write):
     for n in range(words):
         connect(c.gate("and", asked, _chosen(lines, RAM | n, address)), outs[n])            # 2
         connect(c.gate("and", change, _chosen(late_lines, n, address[:-4])), flips[n])      # 4
-    return cells
+    return cells, data
 
 
 def _screen_port(c, screen, bus, late_bus, write):
@@ -533,6 +560,69 @@ def _screen_port(c, screen, bus, late_bus, write):
     lines = c.lines(bus[12:])                                                               # 1
     chosen = c.gate("and", c.gate("or", write), _chosen(lines, SCREEN, range(12, 16)))      # 2
     connect(c.after(chosen, 1), screen.write)                                               # 4
+
+
+_NUMBER_BITS = [3, 12, 13, 14]  # the ones that are on in BIN. Bit 15 has to be off
+
+
+def _unless_stopped(c, gate, ticks, running):
+    """What repeats a gate some ticks later, but not if the CPU started again in the meantime: it takes that long that it
+    could come when the new program is already running."""
+    half = ticks // 2
+    if ticks < 34:  # that is before anything else can start
+        return c.after(gate, ticks)
+    return c.after(c.gate("and", c.after(gate, half - 1), running), ticks - half)
+
+
+def _bcd_port(c, bus, lines, data, read, write, running):
+    """The 5 digits of BCD, and BIN, which is the number that they make. Storing something in BIN converts it to digits.
+    Reading it converts the digits to a number, and leaves them as they are. In both the CPU waits (see answer()).
+    data: what has each bit of the late bus of 3 ticks before. Returns the XORs of each digit, and the gate that empties
+    the loops of the converter if something is connected to it."""
+    c.group("BCD ACCESS", "memory", "chooses the digit or the number to\nread, or to change", 8)
+    def asked(what, address, *bits):
+        """On at tick 2 if the address has those bits, and the ones that choose the device, as the given one."""
+        bits = [*bits, 3, 12, 13, 14, 15]
+        return c.gate("and", what, _chosen(lines[bits], address, bits))
+
+    reads, writes = c.gate("or", read), c.gate("or", write)                                 # 1
+    read_digit, write_digit = ([asked(what, BCD | n, 0, 1, 2) for n in range(_DIGITS)] for what in (reads, writes))
+    read_number, write_number = asked(reads, BIN), asked(writes, BIN)                       # 2
+    # Bits 4 and 5 of the address go to the word, to read characters. With just the second one, bit 4 is on only in the
+    # digits that aren't a zero on the left
+    ones, blanks = asked(reads, BCD | 0x10, 4), asked(reads, BCD | 0x20, 5)                 # 2
+    connect(c.gate("or", ones), bus[4])                                                     # 3
+    connect(c.gate("or", blanks), bus[5])
+
+    c.group(f"BCD {BCD:#06x}", "memory", "5 decimal digits, with 4 gates per\nbit, and which are zeros on the left",
+            _BITS)
+    digits, differ, change = [], [], []
+    for n in range(_DIGITS):
+        cell = c.row("xor", count=4, color="0000FF")
+        connect(cell, cell)
+        digits.append(cell)
+        connect(c.row("and", cell, read_digit[n], count=4), bus[:4])                        # 3
+        differ.append(c.row("xor", cell, data[:4], count=4))                                # 4
+        change.append(c.gate("or", c.after(write_digit[n], 1)))                             # 4
+        connect(c.row("and", differ[n], change[n], count=4), cell)                          # 5, and the cell at 6
+    for n in range(_DIGITS):
+        shown = c.gate("and", read_digit[n], blanks)                                        # 3
+        connect(shown, bus[4])
+        if n:
+            connect(c.gate("or", digits[n:]), shown)
+
+    c.group("BINARY TO BCD", "memory", "doubles the digits for each bit of\nthe number, the highest one first", _BITS)
+    taken = c.row("and", data, c.after(write_number, 1))                                    # 4
+    last = c.after(write_number, 2 * _BITS)                                                 # 34
+    stop = c.gate("nor", last)                                                              # 35
+    connect(double_dabble(c, taken, _DIGITS, [stop]), differ)                               # 35. There is nothing in
+    connect(c.gate("or", last), change)                                                     # `data` in that tick
+
+    c.group("BCD TO BINARY", "memory", "halves the digits for each bit of\nthe number, the lowest one first", _BITS)
+    out = halve_digits(c, [c.row("and", cell, read_number, count=4) for cell in digits])    # 4, 7, 10... 49
+    ready = _unless_stopped(c, read_number, _BIN_TICKS[LOAD], running)                      # 50
+    connect(c.row("and", bits_together(c, out, _BITS), ready), bus)                         # 51
+    return digits, stop
 
 
 def _tram_port(c, tram, bus, late_bus, read, write):
