@@ -301,7 +301,14 @@ end:
 text: .asciiz "Hello"
 """, ram_words=32, tram_words=64, screen=(16, 2))
 ```
-It starts with the button on the white gate of the panel, or with anything connected to `cpu.start`: a pulse of one tick is enough, and another one starts it again. The panel shows the bus (purple), the address of the next instruction (yellow) and the registers `r0` to `r7` (blue), with the highest bit on the left. The rest of the logic is glitch-welded behind it; `doglitchweld=False` puts it on the ground, a part per block, with signs that say what each group of gates does and what the panel shows (`labels=False` leaves them out). With the sizes of the example it takes 10100 parts, or 5900 without the screen.
+It starts with the button on the white gate of the panel, or with anything connected to `cpu.start`: a pulse of one tick is enough, and another one starts it again. The panel shows the bus (purple), the address of the next instruction (yellow) and the registers `r0` to `r7` (blue), with the highest bit on the left. The rest of the logic is glitch-welded behind it; `doglitchweld=False` puts it on the ground, a part per block, with signs that say what each group of gates does and what the panel shows (`labels=False` leaves them out). With the sizes of the example it takes 10100 parts, or 5800 without the screen.
+
+There are three buses, and with `doglitchweld=False` the panel shows all of them:
+- **The bus**, in purple. Everything crosses it: words, registers and addresses, each one in its own tick.
+- **The address bus** (`cpu.address`), in cyan. It repeats what was on the bus a tick before, but only if it was an address. The devices listen to it to know if it is for them.
+- **The control bus** (`cpu.control`), on the right side. It is not one more step: they are the gates that the thread of each instruction turns on to use a part. Beside each register and the PC, the green one (`OUT`) puts it on the bus and the red one (`IN`) takes what is there. Those of the memory are `READ` and `WRITE`. The rest are `PC + 1`, `r0 + 1`, `r0 - 1`, `ADDER`, which puts the result on the bus, and `SUB`.
+
+That panel also has the IR, in white: the 12 lower bits of the word of the instruction that runs.
 
 | instruction | what it does | ticks |
 |---|---|---|

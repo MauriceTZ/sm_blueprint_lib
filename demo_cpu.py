@@ -32,9 +32,15 @@ What to look at on the panel, from the top down, with the highest bit on the lef
     blue      the registers, r0 to r7
 On its right side: green while something is read, red while it's stored, orange for C, and white for the button.
 
-With --spread the rest of the CPU is on the ground behind the panel, instead of all of it in one block. Each group of
-gates has a sign in front of it that says what it is and what it does, and the names of the panel are at its sides. The
-rows, from the front to the back, with the color of their signs:
+With --spread the rest of the CPU is on the ground behind the panel, instead of all of it in one block, and the panel
+has more things, with their names at its sides:
+    cyan      under the bus, the address bus: what was on the bus a tick before, if it was an address
+    white     under the PC, the IR: the lower 12 bits of the word of the instruction that runs
+    the control bus, on the right side: beside each row, a green gate that puts it on the bus and a red one that takes
+              what is there. Those of the bus are the ones of the memory, READ and WRITE. And in the last column, yellow
+              for what adds or subtracts 1 and for SUB, and green for the adder, that puts the result on the bus
+On the ground, each group of gates has a sign in front of it that says what it is and what it does. The rows, from the
+front to the back, with the color of their signs:
     yellow    what starts the CPU, reads each instruction and takes it apart
     white     the instructions, with a thread of gates each
     blue      the bus, the registers and the PC
@@ -284,7 +290,8 @@ def command_line():
                         help="leave out what converts between numbers and decimal digits (BCD and BIN), 337 parts")
     parser.add_argument("--spread", action="store_true",
                         help="put the logic on the ground behind the panel, a part per block, with signs that say what "
-                             "each group of gates does, instead of all of it in one block")
+                             "each group of gates does, instead of all of it in one block. The panel also shows the "
+                             "address bus, the IR and the control bus")
     parser.add_argument("--no-labels", action="store_false", dest="labels", help="leave out the signs of --spread")
     parser.add_argument("--no-button", action="store_false", dest="button",
                         help="leave out the button: connect something else to the white gate")

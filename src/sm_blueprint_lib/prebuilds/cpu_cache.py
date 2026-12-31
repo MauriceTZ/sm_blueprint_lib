@@ -33,7 +33,8 @@ _MAX_PAGES = 2048  # in the Timers: each one delays 2400 ticks at most
 
 
 class CachedTram:
-    """The timer memory of a CPU and its cache. `c` is what makes the gates of the CPU, and `lines` those of its bus.
+    """The timer memory of a CPU and its cache. `c` is what makes the gates of the CPU, and `lines` those of its address
+    bus.
 
     cache: the 16 gates that hold each word of each frame, as [frame][word].
     table: the page table. A row of gates per frame: the number of its page, with the bits of the number of the frame
@@ -43,7 +44,7 @@ class CachedTram:
     timers: the 16 Timers of each word of a page. What comes out of them at a tick is the page that `clock` counted 3
         ticks before."""
 
-    def __init__(self, c, start, words, frames, page_words, bus, late_bus, lines, read, write):
+    def __init__(self, c, start, words, frames, page_words, bus, late_bus, lines, read, write, asks):
         if frames not in (2, 4, 8) or page_words not in (2, 4, 8):
             raise ValueError(f"cache must be 2, 4 or 8 pages of 2, 4 or 8 words, got {(frames, page_words)}")
         pages = words // page_words
@@ -77,9 +78,8 @@ class CachedTram:
         new_not_out = [c.gate("xor", *pair) for pair in zip(clock, address[inside:, 1])]
 
         c.group("CACHE ACCESS", "memory", "chooses the word that is needed, if\nits page is in the cache")
-        asked, idle = c.gate("or", read, write), c.gate("nor", read, write)                 # 1
-        keep.controller.mode = 0  # an AND
-        connect([asked, lines[15, 1]], keep)                                                # 2
+        idle = c.gate("nor", asks)                                                          # 1
+        connect(lines[15, 1], keep)                                                         # 2
         self.hits = [c.gate("nor", other[n], idle, lines[15, 0]) for n in range(frames)]    # 2
         in_frame = [c.gate("or", hit) for hit in self.hits]                                 # 3
         in_word = [c.gate("or", c.gate("and", [lines[bit, w >> bit & 1] for bit in range(inside)]))
@@ -125,7 +125,7 @@ class CachedTram:
         for n in range(frames):
             connect(c.row("and", other[n], c.after(load[n], 9), renew, count=page_bits), self.table[n])         # 9
         again = c.after(renew, 1)                                                           # 9
-        connect(again, [read, bus[15]])                                                     # 10: the new T
+        connect(again, [read, asks, bus[15]])                                               # 10: the new T
         self.again = c.gate("or", again)                                                    # T
 
         c.group("SECOND CHANCE", "memory", "chooses the frame for it: the next\none unused since it last looked")

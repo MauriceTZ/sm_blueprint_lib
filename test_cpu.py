@@ -576,13 +576,13 @@ def test_cache():
         cpu = quiet(von_neumann_cpu, bp, LOADER, screen=None, tram_words=128, cache=cache)
         sim, there, emulator = LogicSimulator(bp, placed=True), [], CpuEmulator(cpu.program, 32, 128)
         sim.press(cpu.start_button, 5)
-        while not emulator.halted:
+        while not emulator.halted and sim.tick < 50_000:
             sim.run(until=sim.tick + 1)
             if sim.out[cpu.fetch.controller.id]:
                 there += [sim.tick] * (emulator.pc >= TRAM)
                 emulator.step()
-        each = (there[-1] - there[0]) / (len(there) - 1)
-        check(12 < each < most, f"cache {cache}: {each:.1f} ticks for each instruction in the timer memory")
+        each = (there[-1] - there[0]) / (len(there) - 1) if len(there) > 30 else None
+        check(each and 12 < each < most, f"cache {cache}: {each} ticks for each instruction in the timer memory")
 
 
 def test_decimal():
@@ -662,6 +662,61 @@ def test_devices():
 # Parts
 # ---------------------------------------------------------------------------
 
+def test_buses():
+    """The address bus repeats a tick later what was on the bus if it was an address, and nothing else. And each gate of
+    `control` does what its name says, a few ticks later, and just when it is on."""
+    source = "\n".join(f"SET r{k}, {k * 9001 % 65536}\nMOVE r{k}, r{k % 7 + 1}" for k in range(1, 8)) + """
+        SET r0, 3
+        MOVE r0, r2
+        PUSH r1
+        CALL next
+        ADD r3, 0x7000, r5
+        SUB r3, r4, r5
+        JC near
+        HALT
+    near:
+        STORE r5, TRAM+3
+        LOAD r6, TRAM+3
+        STORE r6, SCREEN+2
+        LOAD r7, near
+        SUB r7, 1, r7
+        HALT
+    next:
+        POP r6
+        PUSH r6
+        RET"""
+    for options in ({}, {"cache": None, "bcd": False}, {"screen": None, "tram_words": 0, "ram_words": 8}):
+        bp = Blueprint()
+        cpu = quiet(von_neumann_cpu, bp, source, **options)
+        sim = LogicSimulator(bp, placed=True)
+        sim.press(cpu.start_button, 20)
+        seen = {name: [] for name in ("bus", "late", "address", "PC", "IR", *(f"r{k}" for k in range(8)), *cpu.control)}
+        for tick in range(1500):
+            sim.run(until=tick)
+            for name, bits in zip(seen, (cpu.bus, cpu.late_bus, cpu.address, cpu.pc, cpu.ir, *cpu.registers)):
+                seen[name].append(number(sim, bits))
+            for name, gate in cpu.control.items():
+                seen[name].append(sim.out[gate.controller.id])
+        bus, wrong = seen["bus"], Counter()
+        for t in range(10, 1490):
+            wrong["address"] += seen["address"][t + 1] != (bus[t] if seen["READ"][t] or seen["WRITE"][t] else 0)
+            for name in ("PC", "IR", *(f"r{k}" for k in range(8))):
+                held, mask = seen[name], 0xFFF if name in ("PC", "IR") else 0xFFFF  # a jump only changes the lower ones
+                if name != "IR" and seen[f"{name} OUT"][t]:
+                    wrong[f"{name} OUT"] += bus[t + 2] & held[t] != held[t]
+                if seen[f"{name} IN"][t]:
+                    wrong[f"{name} IN"] += (held[t + 2] ^ seen["late" if name == "PC" else "bus"][t - 1]) & mask != 0
+            for name, move, late in (("PC", 1, 0), ("r0", 1, 0), ("r0", -1, 1)):
+                if seen[f"{name} {move:+}".replace("+", "+ ").replace("-", "- ")][t]:
+                    wrong[f"{name} {move:+}"] += seen[name][t + 2 + late] != (seen[name][t + late] + move) % 65536
+            if seen["ADDER"][t]:  # the first number was on the bus 6 ticks before, and the second one, 5
+                wrong["ADDER"] += bus[t + 2] != (bus[t - 6] + (-1 if seen["SUB"][t - 5] else 1) * bus[t - 5]) % 65536
+        check(not +wrong, f"{options}: ticks when a gate doesn't do what it says: {dict(+wrong)}")
+        check(cpu.control["READ"] is cpu.read and cpu.control["WRITE"] is cpu.write, f"{options}: READ and WRITE")
+        check(all(any(seen[name]) for name in cpu.control), f"{options}: a gate of `control` is never on")
+        check(not any(seen[name][t] for name in cpu.control for t in (10, 1499)), f"{options}: `control` with it stopped")
+
+
 def test_layout():
     """Each gate of the panel has its own block, in order, with the button on `start` and the rest behind."""
     for options in ({}, {"doglitchweld": False}, {"screen": None, "tram_words": 0, "bcd": False, "pos": (5, -3, 2)},
@@ -673,17 +728,29 @@ def test_layout():
         parts, pos = bp.bodies[0].childs, check_pos(options.get("pos", (0, 0, 0)))
         check(sorted(map(id, parts)) == sorted(map(id, cpu.parts)), f"{label}: `parts` has what it added")
         filled = Counter(cell for part in parts if not isinstance(part, SIGNS) for cell in cells_of(part))
-        rows = [cpu.bus, cpu.pc, *cpu.registers]
+        welded = options.get("doglitchweld", True)
+        rows = [cpu.bus, *[cpu.address] * (not welded), cpu.pc, *[cpu.ir] * (not welded), *cpu.registers]
         for z, bits in enumerate(reversed(rows)):
-            places = [{(pos.x + 15 - bit, pos.y, pos.z + z)} for bit in range(16)]
+            places = [{(pos.x + 15 - bit, pos.y, pos.z + z)} for bit in range(len(bits))]
             check([cells_of(gate) for gate in bits] == places, f"{label}: row {z} of the panel")
-        side = [cpu.read, cpu.write, cpu.carry, cpu.start]
-        check([cells_of(gate) for gate in side] == [{(pos.x + 16, pos.y, pos.z + z)} for z in (9, 8, 7, 0)],
+        if welded:
+            side = {(16, 9): cpu.read, (16, 8): cpu.write, (16, 7): cpu.carry, (16, 0): cpu.start}
+        else:
+            side = {(x, z): cpu.control[name] for x, z, name in (
+                (16, 11, "READ"), (17, 11, "WRITE"), (16, 9, "PC OUT"), (17, 9, "PC IN"), (17, 8, "IR IN"),
+                *((16, 7 - k, f"r{k} OUT") for k in range(8)), *((17, 7 - k, f"r{k} IN") for k in range(8)),
+                (18, 7, "PC + 1"), (18, 6, "r0 + 1"), (18, 5, "r0 - 1"), (18, 4, "ADDER"), (18, 3, "SUB"))}
+            check(len(side) == len(cpu.control), f"{label}: {len(cpu.control)} gates in `control`")
+            side |= {(18, 2): cpu.carry, (18, 0): cpu.start}
+            empty = {(pos.x + x, pos.y, pos.z + z) for x, z in ((16, 10), (17, 10), *((k, 8) for k in range(4)), (16, 8))}
+            blocks = [part for part in parts if isinstance(part, PlasticBlock) and cells_of(part) & empty]
+            check(set().union(*map(cells_of, blocks)) == empty, f"{label}: blocks where the panel has no gate")
+        check(all(cells_of(gate) == {(pos.x + x, pos.y, pos.z + z)} for (x, z), gate in side.items()),
               f"{label}: the right side of the panel")
-        check(all(filled[cell] == 1 for row in [*rows, side] for gate in row for cell in cells_of(gate)),
+        check(all(filled[cell] == 1 for row in [*rows, side.values()] for gate in row for cell in cells_of(gate)),
               f"{label}: something shares a block of the panel")
         shared = {cell for cell, count in filled.items() if count > 1}
-        if options.get("doglitchweld", True):
+        if welded:
             own = {(pos.x + 8, pos.y + 1, pos.z + 5 + k) for k in range(2)}  # the second one, just for Timers
             check(own <= shared and len(shared) == 2 + bool(cpu.screen), f"{label}: parts together in {sorted(shared)}")
         else:
@@ -754,16 +821,18 @@ def test_labels():
             if y >= min(front) and not isinstance(part, SIGNS):
                 row = front[max(place for place in front if place <= y)]
                 gates[max((place, name) for place, name in row if place <= x)[1]] += 1
-        want = {**{f"r{k}": 3 * 16 + 2 for k in range(8)}, "PC": 3 * 12 + 2, "PC 12-15": 3 * 4 + 2, "C": 3,
+        want = {**{f"r{k}": 3 * 16 for k in range(8)}, "PC": 3 * 12, "PC 12-15": 3 * 4 + 2, "C": 3,
                 "MOVE AND SET": 2, "PUSH": 4, "RAM 0x1000": 48 * len(cpu.ram)}
         check(all(gates[name] == count for name, count in want.items()), f"{label}: gates {gates}")
         check(len(gates) == len(titles + more) - ("SCREEN" in more), f"{label}: a sign without gates")
 
         names = {part.text.strip(): part for part in parts  # those of the screen are higher
-                 if isinstance(part, SmallDigitalSign) and part.pos.z < pos.z + 10}
-        rows = {"BUS": (-3, 9), "PC": (-3, 8), **{f"r{k}": (-3, 7 - k) for k in range(8)}, "READ": (17, 9),
-                "WRITE": (17, 8), "C": (17, 7), "START": (17, 0)}
+                 if isinstance(part, SmallDigitalSign) and part.pos.z < pos.z + 12}
+        rows = {name: (-3, 11 - k) for k, name in enumerate(["BUS", "ADDR", "PC", "IR", *(f"r{k}" for k in range(8))])}
+        rows |= {"READ": (18, 11), "WRITE": (18, 10), "OUT": (18, 9), "IN": (18, 8), "PC + 1": (19, 7), "r0 + 1": (19, 6),
+                 "r0 - 1": (19, 5), "ADDER": (19, 4), "SUB": (19, 3), "C": (19, 2), "START": (19, 0)}
         check(names.keys() == rows.keys(), f"{label}: names of the panel {list(names)}")
+        check(not filled & set().union(*map(cells_of, names.values())), f"{label}: a name of the panel over something")
         for name, (x, z) in rows.items():
             place = min(cells_of(names[name]))
             check(place == (pos.x + x, pos.y, pos.z + z - z % 2), f"{label}: the sign of {name} is at {place}")
@@ -896,7 +965,7 @@ def test_guide():
 
 if __name__ == "__main__":
     for test in (test_words, test_emulator, test_programs, test_random, test_start, test_timer_memory, test_cache,
-                 test_decimal, test_devices, test_layout, test_labels, test_limits, test_guide):
+                 test_decimal, test_buses, test_devices, test_layout, test_labels, test_limits, test_guide):
         before = len(FAILED)
         test()
         print(f"{test.__name__}: {'OK' if len(FAILED) == before else 'FAILED'}")
