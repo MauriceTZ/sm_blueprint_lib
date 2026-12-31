@@ -49,7 +49,7 @@
         <label class="check"><input type="checkbox" name="tryImitateInstruments" checked>
           <span><b>Imitate the instruments</b> Each one plays on the Totebot head that resembles it most. Without this, the pitch alone decides between Bass, Synth Voice and Blip.</span></label>
         <label class="check"><input type="checkbox" name="dosustain" checked>
-          <span><b>Follow the sustain pedal</b> Notes keep sounding until the pedal is released.</span></label>
+          <span><b>Follow the sustain pedal</b> Notes keep sounding until the pedal is released. Disable this if it sounds too cluttered.</span></label>
         <div class="pair">
           <label class="number">Transpose <span><input type="number" name="transpose" value="0" min="-24" max="24" step="1" required> semitones</span></label>
           <label class="number">Speed <span><input type="number" name="speed" value="1" min="0.25" max="4" step="0.05" required> ×</span></label>
@@ -59,17 +59,17 @@
       <fieldset>
         <legend>Size</legend>
         <label class="check"><input type="checkbox" name="compress" checked>
-          <span><b>Reuse repeated passages</b> A chorus or a drum loop is built once and started every time it plays. It saves many Timers, but some notes play a little early or late.</span></label>
-        <label class="number">Largest timing error <span><input type="number" name="compress_max_error" value="2" min="1" max="4" step="1" required> ticks of 1/40 s</span></label>
+          <span><b>Reuse repeated passages (Compression)</b> A chorus or a drum loop is built once and started every time it plays. It saves many Timers, but some notes play a little early or late.</span></label>
+        <label class="number">Largest timing error <span><input type="number" name="compress_max_error" value="2" min="1" max="4" step="1" required> ticks of 1/40 s<br>3 or more start to be too noticeable at least for me.</span></label>
         <label class="check"><input type="checkbox" name="doglitchweld" checked>
-          <span><b>Stack the parts in one spot</b> The whole song takes the space of a few blocks. Without this, the parts are spread out and you can watch them play.</span></label>
+          <span><b>Stack the parts in one spot (Glitchwelding)</b> The whole song takes the space of a few blocks. Without this, the parts are spread out and you can watch them play.</span></label>
       </fieldset>
 
       <fieldset class="colors">
         <legend>Colors</legend>
-        <label><input type="color" name="color_bass" value="#1a538c"> Bass</label>
-        <label><input type="color" name="color_synth" value="#cb0a00"> Synth Voice</label>
         <label><input type="color" name="color_blip" value="#49642d"> Blip</label>
+        <label><input type="color" name="color_synth" value="#cb0a00"> Synth Voice</label>
+        <label><input type="color" name="color_bass" value="#1a538c"> Bass</label>
         <label><input type="color" name="color_percussion" value="#a9831c"> Percussion</label>
         <label><input type="color" name="color" value="#000000"> Logic gates</label>
       </fieldset>
@@ -113,7 +113,7 @@
 
 <footer>
   <p>This page runs <a href="https://github.com/MauriceTZ/sm_blueprint_lib">sm_blueprint_lib</a>, version {version}. If a song fails, <a href="https://github.com/MauriceTZ/sm_blueprint_lib/issues">report it</a>.</p>
-  <p>It isn't made by Axolot Games, the authors of Scrap Mechanic. The font of the screen is “5x8 LCD HD44780U A02” by vader381, based on “LCD Dot Matrix Condensed” by Håvar Henriksen, without a stray dot that its r had, under <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</p>
+  <p>Not made by Axolot Games, the authors of Scrap Mechanic. The font of the screen is “5x8 LCD HD44780U A02” by vader381, based on “LCD Dot Matrix Condensed” by Håvar Henriksen, under <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</p>
 </footer>
 </body>
 </html>
