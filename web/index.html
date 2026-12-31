@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MIDI to Scrap Mechanic</title>
+  <meta name="description" content="Turn a MIDI file into a Scrap Mechanic blueprint that plays the song with Totebot heads. It runs in your browser, with nothing to install.">
+  <meta property="og:title" content="MIDI to Scrap Mechanic">
+  <meta property="og:description" content="Turn a MIDI file into a Scrap Mechanic blueprint that plays the song with Totebot heads. It runs in your browser, with nothing to install.">
+  <meta name="theme-color" content="#df7f01">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2'/%3E%3Cpath fill='%231230c8' d='M2 2h12v12H2z'/%3E%3Cpath fill='%23eaf1ff' d='M4 9h3v2H4zM7 7h3v2H7zM10 4h3v2h-3z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css?v={version}">
+  <script type="module" src="page.js?v={version}"></script>
+</head>
+<body>
+<main>
+  <section class="device">
+    <h1>MIDI to Scrap Mechanic</h1>
+    <p class="lead">Turn a MIDI file into a blueprint that plays the song with Totebot heads. It all happens in your browser, so the file isn't uploaded anywhere.</p>
+
+    <div class="display" id="display">
+      <h2><span id="title">No song yet</span><span id="length"></span></h2>
+      <p id="empty">Drop a MIDI file here</p>
+      <ul id="instruments"></ul>
+      <p><span id="status" role="status">Loading the converter, 10 MB the first time</span><span id="elapsed"></span></p>
+    </div>
+
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <div class="result" id="result" hidden></div>
+
+    <label class="named" id="named" hidden>Name in the game <input type="text" id="name" maxlength="100" autocomplete="off"></label>
+    <div class="controls">
+      <button type="button" class="main" id="download" hidden>Download the blueprint</button>
+      <button type="button" class="main" id="convert" hidden>Convert</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+      <button type="button" class="main" id="choose">Choose a MIDI file</button>
+      <button type="button" id="sample">Try it with Clair de Lune</button>
+      <a href="#install" id="next" hidden>Put it in your game</a>
+      <input type="file" id="file" accept=".mid,.midi,.kar,.rmi,audio/midi" hidden>
+    </div>
+    <noscript><p class="problem">This page needs JavaScript to convert files.</p></noscript>
+  </section>
+
+  <section>
+    <h2>Options</h2>
+    <form id="options">
+      <fieldset>
+        <legend>Sound</legend>
+        <label class="check"><input type="checkbox" name="tryImitateInstruments" checked>
+          <span><b>Imitate the instruments</b> Each one plays on the Totebot head that resembles it most. Without this, the pitch alone decides between Bass, Synth Voice and Blip.</span></label>
+        <label class="check"><input type="checkbox" name="dosustain" checked>
+          <span><b>Follow the sustain pedal</b> Notes keep sounding until the pedal is released.</span></label>
+        <div class="pair">
+          <label class="number">Transpose <span><input type="number" name="transpose" value="0" min="-24" max="24" step="1" required> semitones</span></label>
+          <label class="number">Speed <span><input type="number" name="speed" value="1" min="0.25" max="4" step="0.05" required> ×</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Size</legend>
+        <label class="check"><input type="checkbox" name="compress" checked>
+          <span><b>Reuse repeated passages</b> A chorus or a drum loop is built once and started every time it plays. It saves many Timers, but some notes play a little early or late.</span></label>
+        <label class="number">Largest timing error <span><input type="number" name="compress_max_error" value="2" min="1" max="4" step="1" required> ticks of 1/40 s</span></label>
+        <label class="check"><input type="checkbox" name="doglitchweld" checked>
+          <span><b>Stack the parts in one spot</b> The whole song takes the space of a few blocks. Without this, the parts are spread out and you can watch them play.</span></label>
+      </fieldset>
+
+      <fieldset class="colors">
+        <legend>Colors</legend>
+        <label><input type="color" name="color_bass" value="#1a538c"> Bass</label>
+        <label><input type="color" name="color_synth" value="#cb0a00"> Synth Voice</label>
+        <label><input type="color" name="color_blip" value="#49642d"> Blip</label>
+        <label><input type="color" name="color_percussion" value="#a9831c"> Percussion</label>
+        <label><input type="color" name="color" value="#000000"> Logic gates</label>
+      </fieldset>
+    </form>
+  </section>
+
+  <section id="install">
+    <h2>Put it in your game</h2>
+    <ol>
+      <li><span id="windows">Press Windows + R, paste this and press Enter:</span><span id="linux" hidden>Open this folder, if Steam is in its usual place:</span>
+        <span class="path"><code id="path">%AppData%\Axolot Games\Scrap Mechanic\User</code> <button type="button" id="copy">Copy</button></span></li>
+      <li>Open the folder that starts with <code>User_</code>, and then <code>Blueprints</code>.</li>
+    </ol>
+    <div class="ways">
+      <div>
+        <h3>If the game is closed</h3>
+        <ol start="3">
+          <li>Open the .zip that you downloaded and drag the folder inside it to <code>Blueprints</code>.</li>
+          <li>Start the game, choose the song at the Lift, place it and press its button.</li>
+        </ol>
+        <p>If you convert it again with the same name, its folder replaces this one, even with the game open.</p>
+      </div>
+      <div>
+        <h3>If the game is open</h3>
+        <p>It won't see new folders until it starts again, so put the song in a blueprint that it already has.</p>
+        <ol start="3">
+          <li>In the game, save a single block from the Lift as a blueprint, with any name.</li>
+          <li>In <code>Blueprints</code>, sort the folders by date and open the newest one, which is that blueprint.</li>
+          <li>Open the .zip and its folder, drag <code>blueprint.json</code> there and replace the one it has.</li>
+          <li>Choose that blueprint at the Lift, place it and press its button. For the next song, just replace the file again.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <details id="details" hidden>
+    <summary>Conversion log</summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+
+<footer>
+  <p>This page runs <a href="https://github.com/MauriceTZ/sm_blueprint_lib">sm_blueprint_lib</a>, version {version}. If a song fails, <a href="https://github.com/MauriceTZ/sm_blueprint_lib/issues">report it</a>.</p>
+  <p>It isn't made by Axolot Games, the authors of Scrap Mechanic. The font of the screen is “5x8 LCD HD44780U A02” by vader381, based on “LCD Dot Matrix Condensed” by Håvar Henriksen, without a stray dot that its r had, under <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</p>
+</footer>
+</body>
+</html>

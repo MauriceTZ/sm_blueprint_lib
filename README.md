@@ -453,13 +453,19 @@ adder_outputs = sm.simple_adder_subtractor(bp, bit_length=8)
 ```
 
 ### MIDI file converter
-To convert MIDI files please take a look at `test_midi_converter.py` for more information.
+**[Convert a MIDI file in your browser](https://mauricetz.github.io/sm_blueprint_lib)**, without installing anything: the page runs this same code and gives you the blueprint's folder.
+
+To convert them from Python please take a look at `test_midi_converter.py` for more information.
 [You can check some files that I converted while making this part of the library if interested... click here](https://steamcommunity.com/sharedfiles/filedetails/?id=3684436665)
 
 Some useful options of `midi_converter()`:
 - `compress=True`: every repeated passage is stored once as its own Timer chain (like the patterns of a tracker module), which saves parts. Each note then plays at most `compress_max_error` ticks (default 2) away from the uncompressed version.
 - `dosustain=True`: follows the sustain pedal.
 - `doglitchweld=True` stacks every part in one spot; `False` spreads the notes out so you can watch them play.
+- `channels=[0, 1, 9]` converts only those MIDI channels, from 0 to 15 (percussion is 9).
+- `skip_unmapped_percussion=True` leaves out the percussion notes that have no Totebot equivalent yet, instead of raising `KeyError`. They can be added to `sm.PERCUSSION_TABLE`.
+
+The page is in `web/`. `python web/build.py --serve` opens it on your computer, and GitHub publishes it with each change in `main` (`.github/workflows/midi-page.yml`). `python test_midi_page.py` checks it.
 
 `python test_midi_simulation.py` checks the converter without opening the game: it simulates the generated circuit with `LogicSimulator` and compares every note with the MIDI file. `python benchmark_midi_compression.py` compares the part count of every file in `demo_MIDIs` with zip and its LZ77 floor.
 

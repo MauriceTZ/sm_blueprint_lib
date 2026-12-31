@@ -16,6 +16,53 @@ from .midi_compression import CompressionPlan, plan_compression
 # Largest setting a single Timer accepts: 59 seconds + 40 ticks = 2400 ticks.
 MAX_TIMER_SETTING = 59 * TICKS_PER_SECOND + 40
 
+# TODO: add the rest of the cases
+PERCUSSION_TABLE = {
+    # midi percussion note to TotebotHead_Percussion equivalent
+    # reference: https://soundprogramming.net/file-formats/general-midi-drum-note-numbers/
+    # Note: (tote note, retro/dance, volume) - Volumes halved
+    27: (1,  0, 25),
+    28: (5,  1, 25),
+    31: (10, 0, 25),
+    35: (2,  1, 25),
+    36: (2,  1, 25),
+    37: (0,  1, 25),
+    38: (7,  1, 25),
+    39: (5,  1, 25),
+    40: (8,  1, 25),
+    41: (0,  1, 25),
+    42: (10, 1, 15),
+    43: (4,  1, 25),
+    44: (14, 1, 25),
+    45: (2,  1, 25),
+    46: (12, 1, 25),
+    47: (2,  0, 25),
+    48: (13, 0, 25),
+    49: (20, 1, 25),
+    50: (3,  0, 25),
+    51: (21, 1, 25),
+    52: (20, 1, 25),
+    53: (12, 1, 25),
+    54: (23, 1, 25),
+    55: (20, 1, 25),
+    56: (13, 0, 25),
+    57: (21, 1, 25),
+    59: (21, 1, 25),
+    60: (17, 0, 25),
+    61: (19, 0, 25),
+    62: (19, 0, 25),
+    63: (19, 0, 25),
+    64: (3,  0, 25),
+    67: (17, 0, 25),
+    66: (21, 1, 25),
+    68: (19, 0, 25),
+    69: (13, 1, 25),
+    70: (14, 1, 25),
+    78: (23, 1, 25),
+    80: (12, 0, 25),
+    82: (14, 1, 25)
+}
+
 
 @dataclass
 class MidiSchedule:
@@ -28,6 +75,7 @@ class MidiSchedule:
     event_beats: for each event, its position in the music, in beats (MIDI ticks / ticks per beat).
     beat_map: (beat, game tick, game ticks per beat) at the start and at every tempo change,
     to convert beats to game ticks.
+    skipped_percussion: the percussion notes that skip_unmapped_percussion left out.
     """
     notes_per_channel: dict[int, list[int]]
     program_per_channel: dict[int, int]
@@ -36,6 +84,7 @@ class MidiSchedule:
     event_times: list[float] = field(default_factory=list)
     event_beats: list[float] = field(default_factory=list)
     beat_map: list[tuple[float, float, float]] = field(default_factory=list)
+    skipped_percussion: list[int] = field(default_factory=list)
 
     def beat_to_tick(self, beat: float) -> float:
         """Exact game tick (not rounded) of a position in beats."""
@@ -87,7 +136,8 @@ def midi_converter(bp: Blueprint, midi_file: str, *,
                    transpose=0, color="00FFFF",
                    tryImitateInstruments=True, speed=1.0, rebalance_volumes=True,
                    color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF",
-                   compress=False, compress_max_error=2) -> MidiPlayer:
+                   compress=False, compress_max_error=2,
+                   channels=None, skip_unmapped_percussion=False) -> MidiPlayer:
     """Convert a MIDI file into Totebot heads driven by a Timer chain.
 
     It runs in two stages: schedule_midi() turns the MIDI file into toggle events (game ticks),
@@ -96,8 +146,14 @@ def midi_converter(bp: Blueprint, midi_file: str, *,
     compress=True stores every repeated passage once as its own Timer chain (see
     midi_compression.py), which saves Timers. Each toggle then plays at most
     compress_max_error ticks away from where the uncompressed circuit plays it.
+
+    channels chooses which MIDI channels to convert (0 to 15, percussion is 9): all of them by default.
+
+    A percussion note that isn't in PERCUSSION_TABLE raises KeyError. skip_unmapped_percussion=True
+    leaves those notes out instead, and lists them in the schedule's skipped_percussion.
     """
-    schedule = schedule_midi(midi_file, dosustain=dosustain, speed=speed)
+    schedule = schedule_midi(midi_file, dosustain=dosustain, speed=speed, channels=channels,
+                             skip_unmapped_percussion=skip_unmapped_percussion)
     return build_midi_player(bp, schedule,
                              noblip=noblip, doglitchweld=doglitchweld, transpose=transpose, color=color,
                              tryImitateInstruments=tryImitateInstruments, rebalance_volumes=rebalance_volumes,
@@ -110,13 +166,16 @@ def midi_converter(bp: Blueprint, midi_file: str, *,
 # Stage 1: MIDI file -> toggle events
 # ---------------------------------------------------------------------------
 
-def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule:
+def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0, channels=None,
+                  skip_unmapped_percussion=False) -> MidiSchedule:
     """Read a MIDI file and compute, in game ticks, when each note latch must toggle.
 
     Handles duplicated note on/off messages, the sustain pedal (if dosustain), pitch bend
     and re-attacks. Nothing here depends on how the circuit is laid out.
     """
     mid = MidiFile(midi_file, clip=True)
+    if mid.ticks_per_beat <= 0:
+        raise ValueError("This MIDI file measures time in SMPTE frames instead of beats, which isn't supported")
 
     length = mid.length
 
@@ -140,6 +199,17 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
                 beat_map.append(entry)
 
     all_messages = [msg for msg in timed_messages if not msg.is_meta and hasattr(msg, "channel") and not (hasattr(msg, "note") and msg.channel == 9 and msg.note > 87)]
+    if channels is not None:
+        all_messages = [msg for msg in all_messages if msg.channel in channels]
+
+    skipped_percussion = []
+    if skip_unmapped_percussion:
+        def is_unmapped(msg) -> bool:
+            return msg.channel == 9 and hasattr(msg, "note") and msg.note not in PERCUSSION_TABLE
+        skipped_percussion = sorted({msg.note for msg in all_messages if is_unmapped(msg)})
+        all_messages = [msg for msg in all_messages if not is_unmapped(msg)]
+        if skipped_percussion:
+            print(f"percussion notes without an equivalent, left out: {skipped_percussion}")
 
     def to_tick(seconds: float) -> int:
         return math.floor(to_real_tick(seconds))
@@ -309,7 +379,8 @@ def schedule_midi(midi_file: str, *, dosustain=False, speed=1.0) -> MidiSchedule
 
     return MidiSchedule(notes_per_channel, program_per_channel,
                         [event[:3] for event in events], length,
-                        [event[3] for event in events], [event[4] for event in events], beat_map)
+                        [event[3] for event in events], [event[4] for event in events], beat_map,
+                        skipped_percussion)
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +393,8 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
                       color_percussion="00FFFF", color_bass="00FFFF", color_synth="00FFFF", color_blip="00FFFF",
                       compress=False, compress_max_error=2) -> MidiPlayer:
     """Build the Totebot heads, their XOR latches and the Timer chains that play schedule.events."""
+    if not schedule.events:
+        raise ValueError("There are no notes to play")
     channels = schedule.channels
     notes_per_channel = schedule.notes_per_channel
     program_per_channel = schedule.program_per_channel
@@ -335,52 +408,7 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
     length_creation = max_note - min_note + 1
     print(f"min note: {min_note}")
     print(f"max note: {max_note}")
-    # TODO: add the rest of the cases
-    percussion_table = {
-        # midi percussion note to TotebotHead_Percussion equivalent
-        # reference: https://soundprogramming.net/file-formats/general-midi-drum-note-numbers/
-        # Note: (tote note, retro/dance, volume) - Volumes halved
-        27: (1,  0, 25),
-        28: (5,  1, 25),
-        31: (10, 0, 25),
-        35: (2,  1, 25),
-        36: (2,  1, 25),
-        37: (0,  1, 25),
-        38: (7,  1, 25),
-        39: (5,  1, 25),
-        40: (8,  1, 25),
-        41: (0,  1, 25),
-        42: (10, 1, 15),
-        43: (4,  1, 25),
-        44: (14, 1, 25),
-        45: (2,  1, 25),
-        46: (12, 1, 25),
-        47: (2,  0, 25),
-        48: (13, 0, 25),
-        49: (20, 1, 25),
-        50: (3,  0, 25),
-        51: (21, 1, 25),
-        52: (20, 1, 25),
-        53: (12, 1, 25),
-        54: (23, 1, 25),
-        55: (20, 1, 25),
-        56: (13, 0, 25),
-        57: (21, 1, 25),
-        59: (21, 1, 25),
-        60: (17, 0, 25),
-        61: (19, 0, 25),
-        62: (19, 0, 25),
-        63: (19, 0, 25),
-        64: (3,  0, 25),
-        67: (17, 0, 25),
-        66: (21, 1, 25),
-        68: (19, 0, 25),
-        69: (13, 1, 25),
-        70: (14, 1, 25),
-        78: (23, 1, 25),
-        80: (12, 0, 25),
-        82: (14, 1, 25)
-    }
+
     def _vol(orig_vol: int, is_blip_zero: bool = False) -> int:
         if not rebalance_volumes:
             return orig_vol
@@ -391,7 +419,7 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
     for chan in channels:
         if chan == 9:
             try:
-                totebots[chan] = [TotebotHead_Percussion(((note-min_note) * 2 * (not doglitchweld), 0, chan * 2 * (not doglitchweld)), color_percussion, (percussion_table[note][1], map_range(percussion_table[note][0]+48, 48, 72, 0, 1), percussion_table[note][2]), xaxis=1, zaxis=-2) for note in notes_per_channel[chan]]
+                totebots[chan] = [TotebotHead_Percussion(((note-min_note) * 2 * (not doglitchweld), 0, chan * 2 * (not doglitchweld)), color_percussion, (PERCUSSION_TABLE[note][1], map_range(PERCUSSION_TABLE[note][0]+48, 48, 72, 0, 1), PERCUSSION_TABLE[note][2]), xaxis=1, zaxis=-2) for note in notes_per_channel[chan]]
             except KeyError as e:
                 raise KeyError(f"This MIDI percussion instrument is yet to be mapped to a TotebotHead_Percussion note. -> {e.args[0]}")
         else:
@@ -527,6 +555,8 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
             try:
                 _old_connect(timer, buffer[-1])
             except IndexError:
+                if buffer[-1]._parent_count < 255:
+                    raise  # It's the Timer that can't reach more parts: too many notes in the same tick
                 # This OR already has 255 inputs: add another one. Every OR feeds the XOR
                 # directly, so all of them have the same delay.
                 buffer.append(LogicGate(buffer[-1].pos + Pos(0, 1, 0) * spread, "000000", 1, xaxis=-2, zaxis=-1))
