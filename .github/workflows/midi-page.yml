@@ -1,0 +1,36 @@
+# Publishes the page that converts MIDI files (web/) at https://mauricetz.github.io/sm_blueprint_lib
+# It needs Settings > Pages > Source: GitHub Actions
+name: MIDI page
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/midi-page.yml, demo_MIDIs/**, src/sm_blueprint_lib/**, test_midi_page.py, web/**]
+  workflow_dispatch:  # the "Run workflow" button
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install mido==1.3.3 numpy
+      # A change of the library that breaks the converter leaves the page as it was
+      - run: python test_midi_page.py
+      - run: python web/build.py _site
+      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/deploy-pages@v5
+        id: deployment

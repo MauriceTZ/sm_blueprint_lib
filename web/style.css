@@ -1,0 +1,179 @@
+@font-face { font-family: Barlow; font-weight: 400; src: url(fonts/barlow-400.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Barlow; font-weight: 600; src: url(fonts/barlow-600.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Barlow; font-weight: 700; src: url(fonts/barlow-700.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: LCD; src: url(fonts/lcd.woff2) format("woff2") }
+
+:root {
+  color-scheme: light dark;
+  --orange: #df7f01;  /* the color that logic gates and Timers have in the game */
+  --blue: #1230c8;
+  --lit: #eaf1ff;
+  --paper: light-dark(#fff, #1c1f24);
+  --ink: light-dark(#14171c, #e8eaee);
+  --quiet: light-dark(#525a66, #a9b0bb);
+  --line: light-dark(#c5cad2, #444b56);
+  --active: light-dark(#1230c8, #8fa6ff);
+  --dot: 3px;         /* of the screen: its letters are 8 dots high */
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.5 Barlow, system-ui, sans-serif;
+}
+
+section, details, footer {
+  padding: 2.5rem max(1.25rem, (100% - 67.5rem) / 2);
+}
+
+h1, h2, h3, p, ul, ol, fieldset { margin: 0; padding: 0 }
+h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.05; letter-spacing: -.01em }
+h2 { font-size: 1.625rem; line-height: 1.2; margin-bottom: 1.25rem }
+b { font-weight: 600 }
+a { color: var(--active) }
+:focus-visible { outline: 3px solid var(--active); outline-offset: 2px }
+
+/* The device: an orange body with a screen */
+
+.device {
+  color-scheme: light;
+  background: var(--orange);
+  color: #000;
+}
+.lead { max-width: 44rem; margin: .75rem 0 1.75rem; font-size: 1.1875rem; line-height: 1.4 }
+
+.display {
+  border: 1rem solid #000;
+  border-radius: 6px;
+  padding: calc(4 * var(--dot));
+  background: var(--blue);
+  color: var(--lit);
+  font: calc(8 * var(--dot)) / calc(12 * var(--dot)) LCD, Barlow, sans-serif;
+}
+.display.over { background: var(--lit); color: var(--blue) }
+.display h2 {
+  display: flex;
+  justify-content: space-between;
+  gap: 1ch;
+  margin: 0 0 calc(3 * var(--dot));
+  padding: 0 calc(2 * var(--dot));
+  background: var(--lit);
+  color: var(--blue);
+  font: inherit;
+}
+#title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#empty { padding: calc(20 * var(--dot)) 0; text-align: center }
+#instruments + p { margin-top: calc(3 * var(--dot)) }
+
+#instruments { list-style: none }
+#instruments label {
+  display: grid;
+  grid-template-columns: auto 17ch 1fr 5ch;
+  align-items: center;
+  gap: 0 calc(4 * var(--dot));
+  cursor: pointer;
+}
+#instruments input {
+  appearance: none;
+  width: calc(8 * var(--dot));
+  height: calc(8 * var(--dot));
+  margin: 0;
+  padding: var(--dot);
+  border: var(--dot) solid var(--lit);
+  cursor: pointer;
+}
+#instruments input:checked { background: var(--lit) content-box }
+#instruments :focus-visible { outline-color: var(--lit) }
+#instruments label:not(:has(:checked)) > :not(input) { opacity: .62 }
+.name { overflow: hidden; white-space: nowrap }
+.count { text-align: right }
+.strip { position: relative; height: calc(8 * var(--dot)) }
+.strip canvas { display: block; width: 100%; height: 100% }
+.converting .strip::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(2 * var(--dot));
+  background: var(--lit);
+  animation: sweep 3s linear infinite;
+}
+@keyframes sweep { to { left: calc(100% - 2 * var(--dot)) } }
+
+.problem { padding: .75rem 1rem; background: #fff; color: #000; border-left: .5rem solid #c00000 }
+.device > .problem, .result { margin-top: 1rem }
+.result { max-width: 60rem }
+
+.named { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; margin-top: 1.25rem; font-weight: 600 }
+.named input { flex: 0 1 26rem; min-width: 0; padding: .5rem .75rem; border: 2px solid #000; border-radius: 4px; background: #fff; color: #000; font: inherit; font-weight: 400 }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.25rem }
+.device :focus-visible { outline-color: var(--blue) }
+button {
+  padding: .625rem 1.25rem;
+  border: 2px solid;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: 600 1.0625rem/1.4 Barlow, system-ui, sans-serif;
+  cursor: pointer;
+}
+button.main { border-color: #000; background: #000; color: #fff }
+button:disabled { opacity: .5; cursor: default }
+.device a { padding: .625rem; color: inherit; font-weight: 600 }
+.device button:not(.main, :disabled):hover { background: rgb(0 0 0 / .1) }
+.device button.main:not(:disabled):hover { background: #2b2b2b }
+
+/* What is below: plain */
+
+form, .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 2rem 3rem }
+fieldset { min-width: 0; border: 0 }
+legend, h3 { padding: 0; margin-bottom: .75rem; font-weight: 700; font-size: 1.1875rem }
+input { accent-color: var(--active) }
+.check { display: grid; grid-template-columns: auto 1fr; gap: .625rem; margin-bottom: 1rem; color: var(--quiet); line-height: 1.4; cursor: pointer }
+.check input { width: 1.125rem; height: 1.125rem; margin: .1875rem 0 0 }
+.check b { display: block; color: var(--ink) }
+.pair { display: flex; flex-wrap: wrap; gap: 1rem 2rem }
+.number { display: block; margin-bottom: 1rem; font-weight: 600 }
+.number span { display: block; font-weight: 400; color: var(--quiet) }
+input[type="number"] {
+  width: 5rem;
+  padding: .375rem .5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.colors label { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem }
+input[type="color"] { width: 3rem; height: 2rem; padding: 2px; border: 1px solid var(--line); border-radius: 4px; background: none }
+
+#install { border-top: 1px solid var(--line) }
+.ways { margin-top: 1rem }
+.ways p { margin-bottom: .875rem }
+ol { padding-left: 1.5rem }
+ol li { margin-bottom: .875rem; padding-left: .5rem }
+code { font: inherit; font-weight: 600 }
+.path { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .375rem }
+.path code { overflow-wrap: anywhere }
+.path button { padding: .25rem .875rem; font-size: 1rem }
+
+details { padding-top: 0 }
+summary { font-weight: 600; cursor: pointer }
+pre { overflow-x: auto; font-size: .875rem; line-height: 1.4 }
+footer { border-top: 1px solid var(--line); color: var(--quiet); font-size: 1rem }
+footer p { max-width: 46rem; margin-bottom: .5rem }
+
+@media (max-width: 45rem) {
+  :root { --dot: 2px }
+  .display { border-width: .625rem }
+  #instruments label { grid-template-columns: auto 1fr auto; row-gap: calc(2 * var(--dot)); margin-bottom: calc(4 * var(--dot)) }
+  .strip { grid-column: 1 / -1; grid-row: 2 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .converting .strip::after { display: none }
+}
