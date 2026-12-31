@@ -1,6 +1,5 @@
 import os
 from numpy import ndarray, array
-import pygame as pg
 
 from ...constants import TICKS_PER_SECOND
 
@@ -110,7 +109,8 @@ def timer_character_screen(bp: Blueprint, ncols: int, nrows: int, do_preview: bo
 
 
 def _preview(ncols, nrows):
-    """Opens a window with the characters of the font: the arrows go to other ones."""
+    """Opens a window with the characters of the font: the arrows go to other ones. Needs pygame."""
+    import pygame as pg
     pg.init()
     path_font = os.path.join(os.path.dirname(
         os.path.abspath(__file__)),  "lcd_font.ttf")
