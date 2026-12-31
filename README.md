@@ -157,12 +157,14 @@ Black is left blank, since the text is bright on the sign's dark screen: cells d
 The game centers a text on its widest line but measures it *without its blanks*, so a picture with blanks lands right of its sign's center. With grid text, `sign_animation` lines all frames and layers up cell by cell (`sm.align_grid`) and moves the signs so the picture is centered on `pos` (`center=False` to keep them in place); `sm.with_full_line` centers a picture on its own sign with one fully drawn line instead. `python test_sign_animation.py` simulates the loops and checks the grid; `python demo_sign_animation.py` builds the in-game tests these rules came from.
 
 #### Videos in small pixels
+**[Convert a video or a GIF in your browser](https://mauricetz.github.io/sm_blueprint_lib/video)**, without installing anything: the page runs this same code, shows how it will look and gives you the blueprint's folder.
+
 `sign_video` builds a TV that plays a GIF or a video in pixels of 0.108 x 0.100 blocks: 13.5 of them in the place of a cell of the character grid. Each one is a blank with up to 4 combining marks over it, which take no width, and the part of the pixel they cover together gives its gray: 13 fills (`sm.PIXEL_FILLS`), from a thin line to a nearly solid square.
 ```python
-tv = sm.sign_video(bp, "clip.mp4", cols=64, pos=(0, 0, 5))  # a GIF, a video (needs PyAV) or a list of pictures
+tv = sm.sign_video(bp, "clip.mp4", cols=64, pos=None)  # a GIF, a video (needs PyAV) or a list of pictures
 # tv.switch turns it on and off; anything else can drive it too: sm.connect(button, tv.enable)
 ```
-The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A sign draws one of every 6 rows of pixels, so a frame takes up to 6 signs for each color of text, whatever its size, and a Timer:
+With `pos=None` the TV stands on the ground. The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A sign draws one of every 6 rows of pixels, so a frame takes up to 6 signs for each color of text, whatever its size, and a Timer:
 
 | `colors` | signs per frame | |
 |---|---|---|
@@ -174,7 +176,14 @@ The darkest gray looks 17% as bright as white, so darker tones are a pattern of 
 
 How large a video can be depends on its text. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
 
-So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint, but what barely moves stays still and the colors get rougher. `demo_sign_video.py` looks for the least `steady` with which yours fits. For a video of 5 s, 70 frames in which nearly everything moves, it was:
+So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint, but what barely moves stays still and the colors get rougher. `fit_steady` looks for the least `steady` with which a video fits:
+```python
+def build(steady):
+    bp = sm.Blueprint()
+    return bp, sm.sign_video(bp, "clip.mp4", cols=140, colors=64, pos=None, steady=steady)
+bp, tv, size, steady = sm.fit_steady(build)  # size is over sm.MAX_PACKET if not even the most that it tries is enough
+```
+For a video of 5 s, 70 frames in which nearly everything moves, it was:
 
 | pixels | colors | `steady` |
 |---|---|---|
@@ -185,7 +194,7 @@ So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixel
 
 The number of colors matters little (16 of them take 12% less than 64), so if a video looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`.
 
-`animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
+`animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one, with `fit_steady`: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 
 #### Character screen of Timers
 `timer_character_screen` draws the 5x8 characters of `lcd_font.ttf` with Timers, since a Timer shows in its window the pulses that are going through it. A timer memory has the code of each character and never stops going round: at each tick the code of one position goes through the character decoder, and the Timers of that position take a pulse in the pixels that are on. They still show it when their next turn comes.
@@ -440,7 +449,7 @@ adder_outputs = sm.simple_adder_subtractor(bp, bit_length=8)
 ```
 
 ### MIDI file converter
-**[Convert a MIDI file in your browser](https://mauricetz.github.io/sm_blueprint_lib)**, without installing anything: the page runs this same code and gives you the blueprint's folder.
+**[Convert a MIDI file in your browser](https://mauricetz.github.io/sm_blueprint_lib/midi)**, without installing anything: the page runs this same code and gives you the blueprint's folder.
 
 To convert them from Python please take a look at `test_midi_converter.py` for more information.
 [You can check some files that I converted while making this part of the library if interested... click here](https://steamcommunity.com/sharedfiles/filedetails/?id=3684436665)
@@ -452,9 +461,10 @@ Some useful options of `midi_converter()`:
 - `channels=[0, 1, 9]` converts only those MIDI channels, from 0 to 15 (percussion is 9).
 - `skip_unmapped_percussion=True` leaves out the percussion notes that have no Totebot equivalent yet, instead of raising `KeyError`. They can be added to `sm.PERCUSSION_TABLE`.
 
-The page is in `web/`. `python web/build.py --serve` opens it on your computer, and GitHub publishes it with each change in `main` (`.github/workflows/midi-page.yml`). `python test_midi_page.py` checks it.
-
 `python test_midi_simulation.py` checks the converter without opening the game: it simulates the generated circuit with `LogicSimulator` and compares every note with the MIDI file. `python benchmark_midi_compression.py` compares the part count of every file in `demo_MIDIs` with zip and its LZ77 floor.
+
+### The converters' site
+[mauricetz.github.io/sm_blueprint_lib](https://mauricetz.github.io/sm_blueprint_lib) has a page for each converter, [/midi](https://mauricetz.github.io/sm_blueprint_lib/midi) and [/video](https://mauricetz.github.io/sm_blueprint_lib/video), and a menu to choose one. They run this library in the browser with [Pyodide](https://pyodide.org), so the files aren't uploaded anywhere. The site is in `web/`: `python web/build.py --serve` opens it on your computer, and GitHub publishes it with each change in `main` (`.github/workflows/site.yml`). `python test_web.py` checks it.
 
 
 #### Grid Layouts

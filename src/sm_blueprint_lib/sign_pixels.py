@@ -277,21 +277,38 @@ def _groups(values, price, black):
     A part drawn once for several pictures is their average, so the error is what each of them differs from it. For each
     part, every group either draws it or leaves it to its halves, whichever adds up to less error and price. The signs
     of a group cost too, and the parts it draws share that: it is worth joining the groups that draw many."""
-    seen = maximum(values, black)  # what is darker is blank anyway
+    levels = math.ceil(math.log2(len(values)))  # the groups of a level have 2 ** level pictures
+    errors, inks = ([[] for _ in range(levels + 1)] for _ in range(2))
+
+    def join(level, last, sums, squares, count, ink):
+        """From the groups of a level to the ones of another."""
+        for level in range(level + 1, last + 1):
+            halves = arange(0, len(count), 2)
+            sums, squares, count = (add.reduceat(value, halves) for value in (sums, squares, count))
+            ink = logical_or.reduceat(ink, halves)
+            errors[level].append(squares - (sums ** 2).sum(2, dtype=float) / count[:, None])
+            inks[level].append(ink)
+        return sums, squares, count, ink
+
     rows, cols = (concatenate([[0], arange(size), [size - 1]]) for size in values.shape[1:3])
-    soft = seen
-    for axis, places in ((1, rows), (2, cols)):
-        soft = soft.take(places[:-2], axis) + 2 * soft.take(places[1:-1], axis) + soft.take(places[2:], axis)
-    # A change from pixel to pixel, like noise, counts the same in both, and one that covers an area, 3 times as much
-    sums = _split(concatenate([seen * 0.7 ** 0.5, soft / 16 * (0.3 * 64 / 9) ** 0.5], 3) / values.shape[3] ** 0.5)
-    sums = sums.reshape(*sums.shape[:2], -1)
-    squares, count = (sums ** 2).sum(2, dtype=float), ones(len(sums))
-    errors, inks = [zeros(squares.shape)], [_split(values).max((2, 3)) >= black]
-    while len(count) > 1:
-        halves = arange(0, len(count), 2)
-        sums, squares, count = (add.reduceat(value, halves) for value in (sums, squares, count))
-        errors.append(squares - (sums ** 2).sum(2, dtype=float) / count[:, None])
-        inks.append(logical_or.reduceat(inks[-1], halves))
+    # Some pictures at a time, as this takes 12 times their memory
+    joined, some = [], min(levels, 6)
+    for first in range(0, len(values), 2 ** some):
+        these = values[first:first + 2 ** some]
+        ink = _split(these).max((2, 3)) >= black
+        soft = seen = maximum(these, black)  # what is darker is blank anyway
+        for axis, places in ((1, rows), (2, cols)):
+            soft = soft.take(places[:-2], axis) + 2 * soft.take(places[1:-1], axis) + soft.take(places[2:], axis)
+        # A change from pixel to pixel, like noise, counts the same in both, and one that covers an area, 3 times as
+        # much
+        sums = _split(concatenate([seen * 0.7 ** 0.5, soft / 16 * (0.3 * 64 / 9) ** 0.5], 3) / values.shape[3] ** 0.5)
+        sums = sums.reshape(*sums.shape[:2], -1)
+        squares = (sums ** 2).sum(2, dtype=float)
+        errors[0].append(zeros(squares.shape))
+        inks[0].append(ink)
+        joined.append(join(0, some, sums, squares, ones(len(sums)), ink))
+    join(some, levels, *map(concatenate, zip(*joined)))
+    errors, inks = ([concatenate(level) for level in every] for every in (errors, inks))
     prices = [price] * len(errors)
     for _ in range(4):
         # From one picture up, the least that each part can cost in each group, and if that is drawing it there
@@ -339,8 +356,12 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, steady=0.0):
     """A PixelPicture for each picture, already at its size in pixels, in the order they show. All of them share their
     colors."""
     def read(mode):
-        values = stack([asarray(image.convert(mode), dtype=float32) for image in images]) / 255
-        return (1 - values if invert else values).reshape(*values.shape[:3], -1) ** (gamma / _EYE)
+        values = stack([asarray(image.convert(mode), dtype=float32) for image in images])
+        values /= 255
+        if invert:
+            values = 1 - values
+        values **= gamma / _EYE
+        return values.reshape(*values.shape[:3], -1)
 
     black, top, values = black ** (gamma / _EYE), 1, None
     if picked := isinstance(colors, int):
@@ -386,11 +407,11 @@ def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, g
         with some fill, the darkest one that can if they are of the same hue. In one hue only, a picture is gray.
     gamma: how a value from 0 to 1 of the picture becomes light: value ** gamma. 2.2 is the light it has on a screen,
         and a lower one makes it lighter, to see better what is dark.
-    black: values under it (0-1) are left blank.
+    black: values under it (0-1) are left blank, and so is what is transparent.
     dither: mix two fills for the tones in between. Without it, pixels take the nearest one: flat areas are even, but
         gradients have steps, and what is too dark for the lightest fill is black.
     invert: for dark drawings on a light background."""
-    return _pixel_pictures([_small(image, cols, rows, _ASPECT)], colors, gamma, black, dither, invert)[0]
+    return _pixel_pictures([_small(image, cols, rows, _ASPECT, invert)], colors, gamma, black, dither, invert)[0]
 
 
 def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
@@ -406,6 +427,6 @@ def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_tic
         share a part, as it is on average, if both are less than this away from it, more or less, and the longer it
         lasts, the closer they have to be. More of it makes a smaller blueprint: what barely moves stays still, and each
         part has fewer colors. With 0, only what doesn't change at all is shared."""
-    small, picks, frame_ticks = _sampled(source, cols, rows, _ASPECT, frame_ticks, start, duration, max_frames)
+    small, picks, frame_ticks = _sampled(source, cols, rows, _ASPECT, frame_ticks, start, duration, max_frames, invert)
     made = dict(zip(small, _pixel_pictures(list(small.values()), colors, gamma, black, dither, invert, steady)))
     return [made[i] for i in picks], frame_ticks

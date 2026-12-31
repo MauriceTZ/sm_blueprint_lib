@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video to Scrap Mechanic</title>
+  <meta name="description" content="Turn a video or a GIF into a Scrap Mechanic blueprint: a TV made of Digital Signs that plays it. It runs in your browser, with nothing to install.">
+  <meta property="og:title" content="Video to Scrap Mechanic">
+  <meta property="og:description" content="Turn a video or a GIF into a Scrap Mechanic blueprint: a TV made of Digital Signs that plays it. It runs in your browser, with nothing to install.">
+  <meta name="theme-color" content="#df7f01">
+  <link rel="icon" href="../icon.svg">
+  <link rel="stylesheet" href="../style.css?v={version}">
+  <script type="module" src="page.js?v={version}"></script>
+</head>
+<body>
+<main>
+  <section class="device">
+    <a class="back" href="../">All the converters</a>
+    <h1>Video to Scrap Mechanic</h1>
+    <p class="lead">Turn a video, a GIF or a picture into a TV made of Digital Signs. It all happens in your browser, so the file isn't uploaded anywhere.</p>
+
+    <div class="display tv" id="display">
+      <h2><span id="title">No video yet</span><span id="length"></span></h2>
+      <p id="empty">Drop a video or a GIF here</p>
+      <div id="view" hidden>
+        <video id="video" muted loop playsinline preload="auto" hidden></video>
+        <img id="picture" alt="" hidden>
+        <canvas id="tv" role="img" aria-label="How the TV will look" hidden></canvas>
+        <button type="button" id="pause">Pause</button>
+      </div>
+      <p><span id="status" role="status">Loading the converter, 10 MB the first time</span><span id="elapsed"></span></p>
+    </div>
+
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <div class="result" id="result" hidden></div>
+
+    <label class="named" id="named" hidden>Name in the game <input type="text" id="name" maxlength="100" autocomplete="off"></label>
+    <div class="controls">
+      <button type="button" class="main" id="download" hidden>Download the blueprint</button>
+      <button type="button" class="main" id="convert" hidden>Convert</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+      <button type="button" id="compare" hidden>Show the original</button>
+      <button type="button" class="main" id="choose">Choose a video or a GIF</button>
+      <button type="button" id="sample">Try it with an example</button>
+      <a href="#install" id="next" hidden>How to put it in your game</a>
+      <input type="file" id="file" accept="video/*,image/*,.mkv" hidden>
+    </div>
+    <noscript><p class="problem">This page needs JavaScript to convert files.</p></noscript>
+  </section>
+
+  <section>
+    <h2>Options</h2>
+    <form id="options">
+      <fieldset>
+        <legend>Picture</legend>
+        <label class="number">Width <span><input type="number" name="cols" value="96" min="8" max="400" step="1" required> pixels<span id="blocks"></span></span></label>
+        <div class="pair">
+          <label class="number">Colors <span><select name="palette">
+            <option value="color">From the file</option>
+            <option value="gray">White and gray</option>
+            <option value="white">Only white</option>
+          </select></span></label>
+          <label class="number" id="many">How many <span><input type="number" name="colors" value="32" min="2" max="64" step="1" required></span></label>
+        </div>
+        <label class="number">Brightness <span class="range">darker <input type="range" name="brightness" value="0" min="-10" max="10" step="1"> lighter</span></label>
+        <label class="number">Leave blank what is darker than <span><input type="number" name="black" value="10" min="0" max="90" step="1" required> %</span></label>
+        <label class="check"><input type="checkbox" name="dither" checked>
+          <span><b>Mix pixels for the tones in between (Dithering)</b> Smoother pictures. Disable this for flat drawings.</span></label>
+        <label class="check"><input type="checkbox" name="invert">
+          <span><b>Invert the colors</b> For dark drawings on a light background.</span></label>
+      </fieldset>
+
+      <fieldset id="times">
+        <legend>Time</legend>
+        <div class="pair">
+          <label class="number">Start at <span><input type="number" name="start" value="0" min="0" step="any" required> s</span></label>
+          <label class="number">Length <span><input type="number" name="duration" value="10" min="0.05" step="any" required> s</span></label>
+        </div>
+        <label class="number">Frames per second <span><select name="frame_ticks">
+          <option value="1">40, the most in the game</option>
+          <option value="2" selected>20</option>
+          <option value="3">13.3</option>
+          <option value="4">10</option>
+          <option value="5">8</option>
+          <option value="8">5</option>
+        </select></span></label>
+        <label class="check"><input type="checkbox" name="loop" checked>
+          <span><b>Repeat it</b> Without this, it plays once each time that the Switch is turned on.</span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>TV</legend>
+        <label class="number">Largest size <span><input type="number" name="limit" value="512" min="16" max="512" step="1" required> KB<br>The game doesn't place more than 512. The more it has, the better it looks.</span></label>
+        <label class="check"><input type="checkbox" name="doglitchweld" checked>
+          <span><b>Stack the logic in one spot (Glitchwelding)</b> It fits inside the TV. Without this, it goes in rows behind it.</span></label>
+        <label class="check"><input type="checkbox" name="switch" checked>
+          <span><b>Add a Switch</b> Without this, connect something else to the logic gate under the TV.</span></label>
+        <div class="colors">
+          <label><input type="color" name="backdrop" value="#000000"> Screen</label>
+          <label><input type="color" name="bezel" value="#1b262d"> Frame</label>
+        </div>
+      </fieldset>
+    </form>
+  </section>
+
+  {install}
+
+  <details id="details" hidden>
+    <summary>Conversion log</summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+
+{footer}
+</body>
+</html>

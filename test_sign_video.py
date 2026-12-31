@@ -7,6 +7,7 @@ import builtins
 import io
 import math
 import random
+import sys
 from collections import Counter
 
 from numpy import arange, array, clip, flatnonzero, full, maximum, pad, where, zeros
@@ -255,8 +256,46 @@ def test_sources():
     check([first(f) for f in frames] == [4, 4], "a part of it")
     frames, ticks = animation_to_pixels(squares, 12, frame_ticks=7, colors=["00FF00"])
     check(ticks == 7 and [first(f) for f in frames] == [0, 4, 8] and frames[0].colors == ["00FF00"], "a list of pictures")
+    frames, ticks = animation_to_pixels([squares[0], squares[1], squares[1].copy(), squares[0]], 12)
+    check(frames[0] is frames[3] and frames[1] is not frames[2] and [first(f) for f in frames] == [0, 4, 4, 0], "a picture that is twice in a list")
+    file = io.BytesIO()
+    squares[1].save(file, format="PNG")
+    check(all(len(animation_to_pixels(Image.open(file), 12, frame_ticks=ticks)[0]) == 1 for ticks in (None, 1, 7)), "a picture that doesn't move is one frame")
+    check_pictures(squares, first)
     texts, ticks = animation_to_grid(squares, 12)
     check(ticks == 4 and len(texts) == 3, "a list of pictures as grid text")
+
+
+def check_pictures(squares, first):
+    """Pictures that need more than reading their pixels."""
+    from PIL import Image
+
+    def saved(picture, format, **options):
+        file = io.BytesIO()
+        picture.save(file, format=format, **options)
+        file.seek(0)
+        return Image.open(file)
+
+    # A white square on the left, a transparent one, that is white too, and black
+    clear = squares[0].convert("RGB")
+    clear.paste("white", (20, 0, 40, 30))
+    clear.putalpha(image(where(arange(60)[None].repeat(30, 0) // 20 == 1, 0, 255)))
+    for source in (clear, saved(clear, "PNG"), saved(clear, "GIF", save_all=True, append_images=[clear.copy()])):
+        fills = [animation_to_pixels(source if source is not clear else [clear], 12, invert=invert)[0][0].fills[0] > 0 for invert in (False, True)]
+        check(fills[0].tolist() == [True] * 4 + [False] * 8 and fills[1].tolist() == [False] * 8 + [True] * 4, f"what is transparent is blank: {source.format}")
+    check(image_to_grid(clear, 6).split("\n")[0].isspace() is False and set(image_to_grid(clear, 6).split("\n")[0][2:]) == {FIGURE_SPACE}, "and in grid text")
+    # A photo that was taken with the phone on its side, with the picture for HDR that some phones add
+    turned, exif = squares[0].convert("RGB"), Image.Exif()
+    exif[0x0112] = 6
+    for photo in (saved(turned, "JPEG", exif=exif), saved(turned, "MPO", exif=exif, save_all=True, append_images=[squares[2].convert("RGB")])):
+        frames, _ = animation_to_pixels(photo, 6, frame_ticks=2)
+        lit = (frames[0].fills > 0).any(1)
+        check(len(frames) == 1 and frames[0].fills.shape == (13, 6) and lit[:4].all() and not lit[6:].any(), f"a photo is turned: {photo.format}, {frames[0].fills.shape}")
+    for format in "GIF", "PNG", "WEBP":
+        frames, ticks = animation_to_pixels(saved(squares[0].convert("RGB"), format, save_all=True, append_images=squares[1:], duration=[50, 200, 100]), 12, frame_ticks=2)
+        check([first(f) for f in frames] == [0] + [4] * 4 + [8] * 2, f"each frame lasts what it says: {format}, {[first(f) for f in frames]}")
+    frames, ticks = animation_to_pixels(saved(squares[0], "GIF", save_all=True, append_images=squares[1:], duration=[10, 20, 0]), 12, frame_ticks=1)
+    check([first(f) for f in frames] == [0] * 4 + [4] + [8] * 4, f"a frame of 10 ms or less lasts 0.1 s, as in browsers: {[first(f) for f in frames]}")
 
 
 def test_layers():
@@ -347,7 +386,7 @@ def error_of(groups, values, price):
 def test_groups():
     """Every part that isn't blank is drawn once for each picture, and it is worth it."""
     rng = default_rng(6)
-    for shape in ((13, 24, 40, 1), (8, 18, 30, 3), (1, 12, 20, 1), (2, 7, 11, 3)):
+    for shape in ((13, 24, 40, 1), (8, 18, 30, 3), (1, 12, 20, 1), (2, 7, 11, 3), (64, 12, 20, 1), (150, 12, 20, 3)):
         steps = rng.normal(0, 1, shape) * rng.choice([0, 0.004, 0.03], (1, shape[1] // 6 + 1, shape[2] // 10 + 1, 1)).repeat(6, 1).repeat(10, 2)[:, :shape[1], :shape[2]]
         values = clip(rng.random((1, *shape[1:])) * 0.8 + 0.2 + steps.cumsum(0), 0, 1)
         values[:, :6, :10] = 0.05  # a blank part
@@ -445,6 +484,13 @@ def test_tv():
                     seen.add(cell)
                     todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
             check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+        # On the ground, for pos=None, and the same otherwise
+        there, here = Blueprint(), Blueprint()
+        sign_video(there, frames, pos=pos), sign_video(here, frames, pos=None)
+        there, here = ([(type(p), p.pos.x, p.pos.y, p.pos.z) for p in bp.bodies[0].childs] for bp in (there, here))
+        moved = {(a[1] - b[1], a[2] - b[2], a[3] - b[3]) for a, b in zip(there, here)}
+        check(len(moved) == 1 and min(p[1] for p in here) == 0 and min(p[3] for p in here if p[0] is not Switch) == 0,
+              f"{cols}x{rows} on the ground: {moved}")
     # From a source: the same frames, and the colors of the blocks
     bp, picture = Blueprint(), image([range(0, 256, 4)] * 36)
     tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], backdrop="101010", bezel="808080")
@@ -490,16 +536,16 @@ def test_play():
 
 
 def test_fitted():
-    """The demo finds the least `steady` with which a video fits in the packet of the game."""
-    import demo_sign_video
-    from contextlib import redirect_stdout
-    real, demo_sign_video.packet_size = demo_sign_video.packet_size, lambda size: size
+    """fit_steady finds the least `steady` with which a video fits in the packet of the game."""
+    module = sys.modules[fit_steady.__module__]
+    real, module.packet_size = module.packet_size, lambda size: size
     try:
         for start, slope in ((0.4, 0.5), (1.1, 0.5), (2, 0.3), (2, 1.2), (5, 1.0), (1.02, 0.1), (9, 0.6), (30, 1.8)):
             size = lambda steady: round(start * MAX_PACKET * (0.03 / steady) ** slope * (1 + 0.02 * math.sin(900 * steady)))
-            tries = []
-            with redirect_stdout(io.StringIO()):
-                _, _, got, steady = demo_sign_video.fitted(lambda steady: (tries.append(steady), size(steady), None)[1:])
+            tries, said = [], []
+            _, _, got, steady = fit_steady(lambda steady: (tries.append(steady), size(steady), None)[1:],
+                                           report=lambda *what: said.append(what))
+            check(said == [(one, size(one)) for one in tries[:-1]], f"it reports {said} after {tries}")
             label = f"{start} times the packet, {slope}"
             check(got == size(steady) and len(tries) <= 6 and max(tries) <= 0.25, f"{label}: {got} with {steady}, after {tries}")
             check(round(steady, 3) == steady, f"{label}: {steady} isn't what it prints")
@@ -509,15 +555,15 @@ def test_fitted():
                 check(0.85 * MAX_PACKET < got <= MAX_PACKET, f"{label}: {got / MAX_PACKET:.3f} of it after {len(tries)} tries")
             else:
                 check(steady == 0.25, f"{label}: it stops at {steady}")
-        with redirect_stdout(io.StringIO()):
-            check(demo_sign_video.fitted(lambda steady: (9 * MAX_PACKET, None), 0.07)[3] == 0.07, "a given one is left as it is")
+        check(fit_steady(lambda steady: (9 * MAX_PACKET, None), 0.07)[3] == 0.07, "a given one is left as it is")
+        half = fit_steady(lambda steady: (round(MAX_PACKET * (0.03 / steady) ** 0.7), None), limit=MAX_PACKET // 2)[2]
+        check(0.4 * MAX_PACKET < half <= MAX_PACKET // 2, f"with half the limit it takes {half / MAX_PACKET:.2f} of the packet")
         # A size that goes down in a step never gets close to the limit
         step, tries = (lambda steady: MAX_PACKET * (2 if steady < 0.0555 else 0.5)), []
-        with redirect_stdout(io.StringIO()):
-            got = demo_sign_video.fitted(lambda steady: (tries.append(steady), step(steady), None)[1:])
+        got = fit_steady(lambda steady: (tries.append(steady), step(steady), None)[1:])
         check(got[2] == 0.5 * MAX_PACKET and len(tries) <= 6 and got[3] == min(value for value in tries if value > 0.0555), f"a step: {got[2:]} after {tries}")
     finally:
-        demo_sign_video.packet_size = real
+        module.packet_size = real
 
 
 if __name__ == "__main__":
