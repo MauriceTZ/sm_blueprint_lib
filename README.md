@@ -24,6 +24,14 @@ A powerful Python library for creating, manipulating, and previewing **Scrap Mec
 pip install sm_blueprint_lib
 ```
 
+It needs Python 3.12 or newer. The 3D preview (`sm.preview`) needs more packages:
+
+```bash
+pip install "sm_blueprint_lib[preview]"
+```
+
+One of them, imgui, is compiled while it is installed, and it only compiles with Python 3.12. On Windows that takes the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+
 ### Basic Usage
 
 ```python
@@ -569,11 +577,17 @@ pip install -e .
 ### Dependencies
 
 - **numpy**: Array operations and mathematical functions
-- **pygame**: Window management and input handling
-- **moderngl**: OpenGL rendering for 3D preview
 - **pyglm**: OpenGL mathematics library
-- **PyWavefront**: 3D model loading
-- ...
+- **mido**: Reading MIDI files
+
+Only for the 3D preview:
+
+- **pygame**: Window management and input handling
+- **moderngl** and **PyOpenGL**: OpenGL rendering
+- **imgui**: The controls of the window
+- **pyassimp**: 3D model loading
+
+`python test_pip_install.py` installs the library in a new environment and checks that it works from there.
 
 ## 🤝 Contributing
 
