@@ -25,17 +25,10 @@ classifiers = [
 license = "MIT"
 license-files = ["LICEN[CS]E*"]
 
-[project.optional-dependencies]
-# sm.preview(), the 3D window
-preview = [
-  "pygame>=2.6.1",
-  "moderngl>=5.12.0",
-  "imgui>=2.0.0",
-  "PyOpenGL>=3.1.10",
-  "pyassimp>=5.2.5",
-  "setuptools",  # pyassimp imports distutils, which Python doesn't have since 3.12
-]
-
 [project.urls]
 Homepage = "https://github.com/MauriceTZ/sm_blueprint_lib"
 Issues = "https://github.com/MauriceTZ/sm_blueprint_lib/issues"
+
+[tool.hatch.build.targets.wheel]
+# The 3D preview isn't part of the library for now: it needs packages that can't be installed on every computer
+exclude = ["src/sm_blueprint_lib/preview"]

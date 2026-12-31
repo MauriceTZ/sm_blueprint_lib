@@ -4,13 +4,12 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/sm_blueprint_lib.svg)](https://pypi.org/project/sm_blueprint_lib/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A powerful Python library for creating, manipulating, and previewing **Scrap Mechanic** blueprints programmatically. This library provides a comprehensive API for building complex logic circuits, mechanical systems, and interactive creations with full 3D preview capabilities.
+A powerful Python library for creating and manipulating **Scrap Mechanic** blueprints programmatically. This library provides a comprehensive API for building complex logic circuits, mechanical systems, and interactive creations.
 
 ## ✨ Features
 
 - **Complete Part Library**: Access to all Scrap Mechanic parts including logic gates, sensors, controllers, industrial components, and decorative items
 - **Intuitive Connections**: Easy-to-use connection system for 1-to-1, 1-to-many, many-to-1, and many-to-many wiring
-- **3D Preview**: Real-time OpenGL-based preview system to visualize your creations
 - **Blueprint Management**: Load, save, and manage blueprint files directly from your Scrap Mechanic installation
 - **Pre-built Components**: Ready-to-use circuits like RAM, ROM, counters, adders, and more
 - **Type Safety**: Full type hints and dataclass-based architecture for better development experience
@@ -24,13 +23,7 @@ A powerful Python library for creating, manipulating, and previewing **Scrap Mec
 pip install sm_blueprint_lib
 ```
 
-It needs Python 3.12 or newer. The 3D preview (`sm.preview`) needs more packages:
-
-```bash
-pip install "sm_blueprint_lib[preview]"
-```
-
-One of them, imgui, is compiled while it is installed, and it only compiles with Python 3.12. On Windows that takes the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+It needs Python 3.12 or newer.
 
 ### Basic Usage
 
@@ -55,9 +48,6 @@ bp.add(and_gate, or_gate, timer)
 
 # Save to file
 sm.save_blueprint("my_creation", bp)
-
-# Preview in 3D (optional)
-sm.preview(bp)
 ```
 
 ## 📚 Documentation
@@ -432,17 +422,6 @@ gate1.connect(gate2).connect(gate3).connect(gate1)  # Creates a loop
 
 ### Advanced Features
 
-#### 3D Preview
-Visualize your creation in real-time:
-
-```python
-# Basic preview
-sm.preview(bp)
-
-# Custom window size
-sm.preview(bp, window_size=(1920, 1080))
-```
-
 #### Pre-built Circuits
 Use ready-made complex components:
 
@@ -580,14 +559,19 @@ pip install -e .
 - **pyglm**: OpenGL mathematics library
 - **mido**: Reading MIDI files
 
-Only for the 3D preview:
-
-- **pygame**: Window management and input handling
-- **moderngl** and **PyOpenGL**: OpenGL rendering
-- **imgui**: The controls of the window
-- **pyassimp**: 3D model loading
-
 `python test_pip_install.py` installs the library in a new environment and checks that it works from there.
+
+### 3D preview
+
+It isn't part of the installed library for now, but it is still in `src/sm_blueprint_lib/preview`. From the root of this repository, it opens a window with a blueprint:
+
+```python
+from src.sm_blueprint_lib.preview import preview
+
+preview(bp)
+```
+
+Its packages are in `src/sm_blueprint_lib/preview/requirements.txt`. They need Python 3.12: imgui is compiled while it is installed, and it doesn't compile with newer versions. On Windows that takes the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
 
 ## 🤝 Contributing
 

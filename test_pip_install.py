@@ -20,6 +20,7 @@ folder = os.path.dirname(sm.__file__)
 assert "site-packages" in folder, folder
 assert os.path.exists(os.path.join(folder, "icon.png")), "icon.png is missing"
 assert os.path.exists(os.path.join(folder, "prebuilds", "screens", "lcd_font.ttf")), "lcd_font.ttf is missing"
+assert not os.path.exists(os.path.join(folder, "preview")), "the 3D preview isn't part of the library for now"
 
 bp = sm.Blueprint()
 gate, timer = sm.LogicGate((0, 0, 0), "FF0000", 0), sm.Timer((1, 0, 0), "00FF00", (1, 0))
@@ -28,13 +29,6 @@ assert isinstance(block, sm.BaseBoundablePart), "the blocks come from another co
 sm.connect(gate, timer)
 bp.add(gate, timer, block)
 assert len(list(sm.load_blueprint_from_string(sm.dump_string_from_blueprint(bp)).all_parts())) == 3
-
-try:
-    sm.preview(bp)
-except ImportError as error:
-    assert "sm_blueprint_lib[preview]" in str(error), error
-else:
-    raise AssertionError("the preview opened without its packages")
 print("ALL OK")
 """
 
