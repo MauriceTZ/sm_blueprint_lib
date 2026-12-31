@@ -1,11 +1,12 @@
-"""Pictures and videos for Digital Signs made of small square pixels with different fills: smooth grays.
+"""Pictures and videos for Digital Signs made of small square pixels, solid or with different fills.
 
 In sign_grid, a cell of a picture is a character, 27x67 px of the font. A pixel here is 12 px wide and a sixth of a
 line tall, 11.2 px, so 13.5 of them take the place of a cell. It works because of what signs do with text, seen in
 game with the small letters of sign_character_screen:
 
-- Fills. Combining marks take no width, so several of them can go over one blank, and each one draws its part of the
-  pixel. PIXEL_FILLS has the marks of 13 fills, up to 4 each, which grow from a thin line to a nearly solid square.
+- Marks. The combining ones take no width, so several of them can go over one blank, and each one draws its part of the
+  pixel. The ones that go over a letter cover it all between a few of them (PIXEL_SOLID). The ones that go under it leave
+  gaps, and PIXEL_FILLS has the marks of 13 fills, up to 4 each, which grow from a thin line to a nearly solid square.
   The game cuts every character at about half of its alpha instead of blending its soft edges, so a fill gives the
   light of the area that its marks cover together, however much they overlap.
   How bright each one looks was measured on a screenshot of the test card of demo_sign_video.py.
@@ -17,14 +18,16 @@ game with the small letters of sign_character_screen:
 So a picture takes 6 signs for each color of its text, whatever its size, and each frame of a video as many. Only very
 long texts are split in more (_LONGEST).
 
-Colors. The lightest fill looks 35% as bright as the fullest one, and between it and black there is nothing. Two ways
-around it, which go together by default:
-- More colors of text, some of them darker, for the shadows: white and a dark gray (GRAYS), or up to as many as you
-  want, picked from the picture. The fuller the pixels are, the smoother they look, so a dark color is better for a dark
-  area than a light one with thin fills.
-- `dither`: tones in between two fills mix pixels of both (a 4x4 ordered pattern), and the darkest ones, pixels of the
-  lightest fill with blank ones.
-Both ways, a picture looks as bright as it is on a screen (`gamma` makes it lighter or darker).
+Colors. What is dark can be drawn in two ways, and in both a picture looks as bright as it is on a screen (`gamma` makes
+it lighter or darker):
+- `solid`: all the pixels are full, in the color closest to their own, so what is dark takes a dark color. It looks
+  better, with no gaps at all, and it is what color pictures do by default. But each tone is a color of text, with its
+  own signs.
+- Fills: a few colors, and what is darker is a thinner pixel of them. From close, the gaps between those can be seen.
+  The lightest fill looks 35% as bright as the fullest one, and between it and black there is nothing. Two ways around
+  it, which go together by default: a dark gray for the shadows (GRAYS), as the fuller the pixels are, the smoother they
+  look, and `dither`: tones in between two fills mix pixels of both (a 4x4 ordered pattern), and the darkest ones, pixels
+  of the lightest fill with blank ones. Grays take much fewer signs this way.
 
 Videos. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and it doesn't if that takes
 more than 512 KB ("Sending packet is too large", in its console). Nearly all of it is the text of the signs, so:
@@ -46,8 +49,8 @@ from numpy.random import default_rng
 from .sign_grid import (_BLACK, _LINE_MIDDLE, _SAME_COLOR, LINE_PX, PX_BLOCKS, _blanks, _hex, _raised, _rgb, _sampled,
                         _small)
 
-__all__ = ["PIXEL_PX", "PIXEL_BLOCKS", "PIXEL_FILLS", "GRAYS", "PixelPicture", "shared_layers", "image_to_pixels",
-           "animation_to_pixels"]
+__all__ = ["PIXEL_PX", "PIXEL_BLOCKS", "PIXEL_FILLS", "PIXEL_SOLID", "GRAYS", "PixelPicture", "shared_layers",
+           "image_to_pixels", "animation_to_pixels"]
 
 PIXEL_PX = 12, LINE_PX / 6  # width and height of a pixel in px of the font
 PIXEL_BLOCKS = tuple(px * PX_BLOCKS["small"] for px in PIXEL_PX)  # 0.108 x 0.100 blocks, always in the small font
@@ -62,7 +65,9 @@ PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u03
                (0.64, "\u031e\u0353"), (0.67, "\u0353\u0359"), (0.705, "\u031f\u0353\u0359"),
                (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
                (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
+PIXEL_SOLID = "\u030a\u030d\u030e\u0364\u1ddf"  # the marks that cover a whole pixel
 GRAYS = ["FFFFFF", "606060"]  # the colors of the text by default: white, and a dark gray for the shadows
+_SOLID_GRAYS = 8  # and how many grays are picked if the pixels are solid
 _STEP = 0.08  # the shades of a color are at least this far apart: the fewer different pixels there are, the more a text
               # repeats and the smaller a blueprint is, and dither makes up for the ones in between
 _PART = 6, 10  # rows and columns of the parts of a picture that frames can share: a piece of a line in each sign
@@ -74,7 +79,8 @@ _SIGNS = 16    # the signs of a group of frames
 _COLOR = 4     # the signs of one more color in a group
 _SECOND = 0.3  # one more color in a part
 _AREA = 3      # and how much worse an error looks when it covers an area than when it changes from pixel to pixel
-_MARKS_MIDDLE = -5.9  # px from the baseline up to the middle of the pixel that the marks fill
+_MARKS_MIDDLE = -5.9   # px from the baseline up to the middle of the pixel that the marks of PIXEL_FILLS fill
+_SOLID_MIDDLE = 34.1   # and the ones of PIXEL_SOLID
 _SMALL_FONT = 240     # a text at least this wide, in px, blanks included, is always in the small font of a Small sign
 _LONGEST = 8000       # characters in a sign, and the lines that don't fit go in another one: the longest texts tried in
                       # game, of 6600, work, and past that there could be a limit, like 8192
@@ -94,6 +100,7 @@ class PixelPicture:
     fills: ndarray  # [row, column]: the fill of each pixel, its place in PIXEL_FILLS (0: blank)
     colors: list    # the colors of its texts, hex
     owner: ndarray | None = None  # [row, column]: the color of each pixel, its place in colors (None: all, the first)
+    solid: bool = False  # all the pixels that aren't blank are full, whatever their fill, with no gaps between them
 
     @property
     def blocks(self) -> tuple[float, float]:
@@ -110,13 +117,14 @@ class PixelPicture:
             left = math.ceil(self.blocks[0] / 2 + 1.7)  # they are 3 blocks wide, and end just before the picture
             return [(text, color, (right - left, up)) for text, color, (right, up) in self.layers((left, 0))]
         (rows, cols), (width, height), px = self.fills.shape, PIXEL_PX, PX_BLOCKS["small"]
-        lines = math.ceil(rows / 6)
+        marks = [PIXEL_SOLID if self.solid else marks for _, marks in PIXEL_FILLS]
+        middle, lines = _SOLID_MIDDLE if self.solid else _MARKS_MIDDLE, math.ceil(rows / 6)
         # From the center of the signs to the middle of the first column, in px, and how much to raise the text with
         # rows 0, 6, 12... so that they are in place, in sixths of a line (each one of the others goes one lower)
         first = round(offset[0] / px - (cols - 1) / 2 * width)
         if first < 20 + width:  # blanks can't be narrower and exact
             raise ValueError("the picture has to be on the right of its signs: a bigger offset is needed")
-        raise_first = round((offset[1] / px + _LINE_MIDDLE - _MARKS_MIDDLE) / height + (rows - 1) / 2 - 3 * (lines - 1))
+        raise_first = round((offset[1] / px + _LINE_MIDDLE - middle) / height + (rows - 1) / 2 - 3 * (lines - 1))
         start = _blanks(first - width)  # every line starts the same, up to a pixel before the first one
         made = []
         for k, color in enumerate(self.colors):
@@ -126,7 +134,7 @@ class PixelPicture:
                 for n, row in enumerate(mine[phase::6]):
                     at = -1
                     for x in flatnonzero(row).tolist():
-                        text[n] += (start if at < 0 else "") + _columns(x - at) + PIXEL_FILLS[row[x]][1]
+                        text[n] += (start if at < 0 else "") + _columns(x - at) + marks[row[x]]
                         at = x
                     ends[n] = first + at * width if at >= 0 else 0
                 while any(text):
@@ -173,7 +181,7 @@ def shared_layers(frames, offset: tuple[float, float] | None = None) -> list[lis
     pictures = list({id(frame): frame for frame in frames}.values())
     layers = {id(picture): [] for picture in pictures}
     colors = list(dict.fromkeys(color for picture in pictures for color in picture.colors))
-    if len({picture.fills.shape for picture in pictures}) == 1:
+    if len({(picture.fills.shape, picture.solid) for picture in pictures}) == 1:
         shape = pictures[0].fills.shape
         fills = _split(stack([picture.fills for picture in pictures]))
         owner = _split(stack([array([colors.index(color) for color in picture.colors])[
@@ -182,7 +190,7 @@ def shared_layers(frames, offset: tuple[float, float] | None = None) -> list[lis
         def drawn(n, parts):
             """Only some parts of picture n."""
             some, colored = _join(stack([where(parts[:, None], fills[n], 0), owner[n]]), shape)
-            return PixelPicture(some, colors, colored)
+            return PixelPicture(some, colors, colored, pictures[0].solid)
 
         # [n, part]: whether it is the same in pictures n and n + 1, and whether it isn't in any sign yet
         same = ((fills[1:] == fills[:-1]) & (owner[1:] == owner[:-1])).all(2)
@@ -213,20 +221,22 @@ def _paint(channels):
     return _hex([round(float(c)) for c in interp(asarray(channels) * 255, _SHOWN, _PAINT)])
 
 
-def _misfit(values, color):
+def _misfit(values, color, solid=False):
     """How bad some values, [..., channel], look when they are drawn with a color, and the shade of it that suits each
     one best, 0-1. What no shade can reach counts, and a bit the grain of the lighter ones: more under the lightest
-    fill, where they are loose pixels of it."""
+    fill, where they are loose pixels of it. Solid pixels have no shades but the color itself."""
+    if solid:
+        return _AREA * ((values - color) ** 2).mean(-1), ones(values.shape[:-1])
     shade = clip(values @ color / (color @ color), 0, 1)
     off = ((values - shade[..., None] * color) ** 2).mean(-1)
     grain = shade * (0.01 * (1 - shade) + 0.12 * maximum(1 - shade / PIXEL_FILLS[1][0], 0))
     return _AREA * off + grain * (color ** 2).mean(), shade
 
 
-def _best_colors(values, count, black):
+def _best_colors(values, count, black, solid=False):
     """Up to `count` paints to draw some pictures with, [..., channel]. They are found as k-means does: each pixel goes
-    to the color that suits it best, and each color moves to the middle of its pixels, as bright as the brightest
-    ones."""
+    to the color that suits it best, or to none if a blank suits it better, and each color moves to the middle of its
+    pixels. With fills, as bright as the brightest ones."""
     rng = default_rng(0)
     pixels = values.reshape(-1, values.shape[-1])
     pixels = pixels[pixels.max(1) >= black]
@@ -234,16 +244,19 @@ def _best_colors(values, count, black):
         return []
     pixels = pixels[rng.choice(len(pixels), min(len(pixels), 20000), replace=False)].astype(float)
     colors = pixels[[pixels.sum(1).argmax()]]
-    off = _misfit(pixels, colors[0])[0]
+    blank = _misfit(pixels, 0, True)[0] if solid else inf
+    off = minimum(blank, _misfit(pixels, colors[0], solid)[0])
     while len(colors) < count and off.sum() > 1e-6 * len(pixels):
         colors = append(colors, pixels[[rng.choice(len(pixels), p=off / off.sum())]], 0)
-        off = minimum(off, _misfit(pixels, colors[-1])[0])
+        off = minimum(off, _misfit(pixels, colors[-1], solid)[0])
     for _ in range(15):
-        off, shades = map(array, zip(*(_misfit(pixels, color) for color in colors)))
-        nearest = off.argmin(0)
+        off, shades = map(array, zip(*(_misfit(pixels, color, solid) for color in colors)))
+        nearest = where(off.min(0) < blank, off.argmin(0), -1)
         for k in range(len(colors)):
             mine = pixels[nearest == k]
-            if len(mine):
+            if len(mine) and solid:
+                colors[k] = mine.mean(0)
+            elif len(mine):
                 middle = shades[k, nearest == k] @ mine
                 middle /= (middle @ middle) ** 0.5
                 colors[k] = clip(middle * quantile(mine @ middle, 0.97), 0, 1)
@@ -329,12 +342,14 @@ def _groups(values, price, black):
             for level in reversed(range(len(here))) for n in flatnonzero(here[level].any(1))]
 
 
-def _colored(values, colors, price):
-    """Which color draws each pixel of the parts of a group of pictures, [part, pixel, channel]. A part takes the one
-    that suits it best, and others if they make up for their price. The signs of each color cost too, and the parts that
-    take it share that, so the ones that few would take are left out."""
+def _colored(values, colors, price, solid=False):
+    """Which color draws each pixel of the parts of a group of pictures, [part, pixel, channel], or -1 for the ones that
+    are better blank: solid ones don't get darker than their color. A part takes the one that suits it best, and others
+    if they make up for their price. The signs of each color cost too, and the parts that take it share that, so the
+    ones that few would take are left out."""
     kinds, parts = arange(len(colors)), arange(len(values))
-    off = stack([_misfit(values, color)[0] for color in colors])
+    blank = _misfit(values, 0, True)[0] if solid else inf
+    off = minimum(blank, stack([_misfit(values, color, solid)[0] for color in colors]))
     signs = full((len(kinds), 1), price)
     for _ in range(4):
         taken = zeros((len(kinds), len(parts)), dtype=bool)
@@ -349,10 +364,11 @@ def _colored(values, colors, price):
         used = taken.any(1)
         kinds, off, taken = kinds[used], off[used], taken[used]
         signs = _COLOR * price / (1 + taken.sum(1, keepdims=True))
-    return kinds[where(taken[..., None], off, inf).argmin(0)]
+    off = where(taken[..., None], off, inf)
+    return where(off.min(0) < blank, kinds[off.argmin(0)], -1)
 
 
-def _pixel_pictures(images, colors, gamma, black, dither, invert, steady=0.0):
+def _pixel_pictures(images, colors, gamma, black, dither, invert, solid=None, steady=0.0):
     """A PixelPicture for each picture, already at its size in pixels, in the order they show. All of them share their
     colors."""
     def read(mode):
@@ -363,9 +379,13 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, steady=0.0):
         values **= gamma / _EYE
         return values.reshape(*values.shape[:3], -1)
 
+    if solid is None:
+        solid = isinstance(colors, int)
+    if solid and colors is None:
+        images, colors = [image.convert("L").convert("RGB") for image in images], _SOLID_GRAYS
     black, top, values = black ** (gamma / _EYE), 1, None
     if picked := isinstance(colors, int):
-        colors = _best_colors(values := read("RGB"), colors, black)
+        colors = _best_colors(values := read("RGB"), colors, black, solid)
     else:
         colors = [color.lstrip("#").upper() for color in (GRAYS if colors is None else colors)]
         top = max((float(_shown(color).max()) for color in colors), default=0) or 1  # as bright as they can be
@@ -386,38 +406,47 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, steady=0.0):
         average = parts[first:end, here].mean(0)
         blank = average.max(2) < black
         average[blank] = 0
-        chosen = _colored(average, shown, price / (end - first))
+        chosen = _colored(average, shown, price / (end - first), solid)
+        if solid:
+            fills[first:end, here] = where(chosen < 0, 0, len(PIXEL_FILLS) - 1)
+            owner[first:end, here] = maximum(chosen, 0)
+            continue
         for k in set(chosen[~blank].tolist()):
             mine = (chosen == k) & ~blank
             places = _nearest(_misfit(average, shown[k])[1], shades[k][0], None if limit is None else limit[here])
             drawn = where(mine, shades[k][1][places], fills[first, here])
             fills[first:end, here] = drawn
             owner[first:end, here] = where(mine & (drawn > 0), k, owner[first, here])
-    return [PixelPicture(picture, colors, colored if len(colors) > 1 else None)
+    return [PixelPicture(picture, colors, colored if len(colors) > 1 else None, solid)
             for picture, colored in zip(_join(fills, shape), _join(owner, shape))]
 
 
 def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, gamma: float = _EYE,
-                    black: float = _BLACK, dither: bool = True, invert: bool = False) -> PixelPicture:
+                    black: float = _BLACK, dither: bool = True, invert: bool = False,
+                    solid: bool | None = None) -> PixelPicture:
     """A picture (a path or a PIL image; needs Pillow) as pixels, `cols` of them wide. `rows` keeps its proportions when
     left out (pixels are nearly square: 0.108 x 0.100 blocks).
 
     colors: the paint of the texts, hex, 6 signs each. None: white and a dark gray, GRAYS. ["FFFFFF"], only white, takes
-        half the signs. A number picks up to that many from the picture. A pixel takes the one that gets closest to it
-        with some fill, the darkest one that can if they are of the same hue. In one hue only, a picture is gray.
+        half the signs. A number picks up to that many from the picture. A pixel takes the one that gets closest to it,
+        with some fill if they aren't solid: the darkest one that can if they are of the same hue. In one hue only, a
+        picture is gray.
+    solid: all the pixels are full, and what is dark takes a dark color, or none if black is closer. It looks better,
+        and it needs more colors: with None it picks 8 grays. If not, what is dark is a thinner pixel of a brighter
+        color. By default, only if the colors are picked from the picture.
     gamma: how a value from 0 to 1 of the picture becomes light: value ** gamma. 2.2 is the light it has on a screen,
         and a lower one makes it lighter, to see better what is dark.
     black: values under it (0-1) are left blank, and so is what is transparent.
     dither: mix two fills for the tones in between. Without it, pixels take the nearest one: flat areas are even, but
-        gradients have steps, and what is too dark for the lightest fill is black.
+        gradients have steps, and what is too dark for the lightest fill is black. Solid pixels never mix.
     invert: for dark drawings on a light background."""
-    return _pixel_pictures([_small(image, cols, rows, _ASPECT, invert)], colors, gamma, black, dither, invert)[0]
+    return _pixel_pictures([_small(image, cols, rows, _ASPECT, invert)], colors, gamma, black, dither, invert, solid)[0]
 
 
 def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
                         start: float = 0.0, duration: float | None = None, max_frames: int | None = None, colors=None,
                         gamma: float = _EYE, black: float = _BLACK, dither: bool = True, invert: bool = False,
-                        steady: float = _STEADY) -> tuple[list[PixelPicture], int]:
+                        solid: bool | None = None, steady: float = _STEADY) -> tuple[list[PixelPicture], int]:
     """Frames for sign_animation or sign_video from a GIF or a video, or from a list of pictures, one per frame:
     (frames, frame_ticks). source, frame_ticks and the part to use are as in sign_grid.animation_to_grid (a list plays a
     picture every 4 ticks if frame_ticks is left out); the rest, as in image_to_pixels. Frames that repeat are the same
@@ -428,5 +457,5 @@ def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_tic
         lasts, the closer they have to be. More of it makes a smaller blueprint: what barely moves stays still, and each
         part has fewer colors. With 0, only what doesn't change at all is shared."""
     small, picks, frame_ticks = _sampled(source, cols, rows, _ASPECT, frame_ticks, start, duration, max_frames, invert)
-    made = dict(zip(small, _pixel_pictures(list(small.values()), colors, gamma, black, dither, invert, steady)))
+    made = dict(zip(small, _pixel_pictures(list(small.values()), colors, gamma, black, dither, invert, solid, steady)))
     return [made[i] for i in picks], frame_ticks

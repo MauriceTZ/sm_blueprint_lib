@@ -294,4 +294,9 @@ video.ontimeupdate = () => {
   const { start, duration } = readFields();
   if (!video.paused && (video.currentTime < start - .1 || video.currentTime > start + duration)) video.currentTime = start;
 };
-$("options").elements.palette.onchange = ({ target }) => $("many").hidden = target.value !== "color";
+// Options that only make sense with others
+$("options").addEventListener("change", () => {
+  const { palette, solid } = readFields();
+  $("many").hidden = palette !== "color";
+  $("mix").hidden = solid;
+});

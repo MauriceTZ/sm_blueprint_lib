@@ -31,8 +31,9 @@ def image(values, mode="L"):
 
 def read(text, up=0):
     """What a sign with a text of blanks and marks draws in the game: {(x, y) of a pixel's middle, in blocks from the
-    center of the sign as it would be if it weren't moved up: its fill}. Every line starts at the center of the sign, the
-    lines are centered on it, and the middle of a pixel is 11.9 px under that of its line."""
+    center of the sign as it would be if it weren't moved up: its fill, or "solid"}. Every line starts at the center of
+    the sign, the lines are centered on it, and the middle of a pixel is 11.9 px under that of its line, or 28.1 over it
+    if it is solid."""
     lines, drawn, px = text.split("\n"), {}, PX_BLOCKS["small"]
     for k, line in enumerate(lines):
         pen, marks = 0, ""
@@ -41,7 +42,8 @@ def read(text, up=0):
                 marks += char
                 continue
             if marks:
-                drawn[pen * px, up + (((len(lines) - 1) / 2 - k) * LINE_PX - 11.9) * px] = FILL_OF.get(marks)
+                solid = marks == PIXEL_SOLID
+                drawn[pen * px, up + (((len(lines) - 1) / 2 - k) * LINE_PX + (28.1 if solid else -11.9)) * px] = "solid" if solid else FILL_OF.get(marks)
                 marks = ""
             pen += _BLANK_PX[char]
     return drawn
@@ -61,7 +63,7 @@ def check_picture(picture, layers, center, label):
                 return
             seen[r, c] += 1
             owner = 0 if picture.owner is None else picture.owner[r, c]
-            check((fill, color) == (picture.fills[r, c], picture.colors[owner]), f"{label}: row {r}, column {c}: {fill} {color}")
+            check((fill, color) == ("solid" if picture.solid else picture.fills[r, c], picture.colors[owner]), f"{label}: row {r}, column {c}: {fill} {color}")
     check((seen == (picture.fills > 0)).all(), f"{label}: {int((seen != (picture.fills > 0)).sum())} pixels missing or drawn twice")
     if off:
         (x0, y0), (x1, y1) = map(min, zip(*off)), map(max, zip(*off))
@@ -69,10 +71,10 @@ def check_picture(picture, layers, center, label):
         check(max(abs(x0), abs(x1)) < 0.005 and max(abs(y0), abs(y1)) < 0.052, f"{label}: {x0:.3f}, {y0:.3f} blocks off")
 
 
-def random_picture(rows, cols, colors, blank, rng):
+def random_picture(rows, cols, colors, blank, rng, solid=False):
     fills = array([[0 if rng.random() < blank else rng.randrange(1, len(PIXEL_FILLS)) for _ in range(cols)] for _ in range(rows)])
     owner = array([[rng.randrange(len(colors)) for _ in range(cols)] for _ in range(rows)]) if len(colors) > 1 else None
-    return PixelPicture(fills, colors, owner)
+    return PixelPicture(fills, colors, owner, solid)
 
 
 def test_fills():
@@ -80,8 +82,9 @@ def test_fills():
     check(looks == sorted(set(looks)) and looks[0] == 0 and looks[-1] == 1, f"fills from blank to the fullest: {looks}")
     check(PIXEL_FILLS[0][1] == "" and all(1 <= len(marks) <= 4 for _, marks in PIXEL_FILLS[1:]), "from 1 to 4 marks")
     import unicodedata
-    marks = set("".join(marks for _, marks in PIXEL_FILLS))
+    marks = set("".join(marks for _, marks in PIXEL_FILLS) + PIXEL_SOLID)
     check(all(unicodedata.combining(mark) for mark in marks), "only combining marks, which take no width")
+    check({unicodedata.combining(mark) for mark in PIXEL_SOLID} == {230}, "a solid pixel is made of marks that go over the letter")
     check(len(FILL_OF) == len(PIXEL_FILLS), "no two fills alike")
     check(abs(WIDTH - 0.1075) < 1e-4 and abs(HEIGHT - 0.1) < 1e-3, f"pixels of {WIDTH:.4f} x {HEIGHT:.4f} blocks")
 
@@ -89,11 +92,12 @@ def test_fills():
 def test_place():
     rng = random.Random(1)
     for rows, cols in ((1, 1), (1, 70), (5, 3), (6, 16), (7, 20), (37, 50), (84, 104)):
-        for colors in (["FFFFFF"], ["FFFFFF", "606060", "FF0000"]):
+        for colors, solid in ((["FFFFFF"], False), (["FFFFFF", "606060", "FF0000"], False), (["FFFFFF"], True), (["FFFFFF", "606060", "FF0000"], True)):
             for blank in (0.0, 0.5, 0.97):
-                picture, label = random_picture(rows, cols, colors, blank, rng), f"{cols}x{rows}, {len(colors)} colors, {blank:.0%} blank"
+                picture = random_picture(rows, cols, colors, blank, rng, solid)
+                label = f"{cols}x{rows}, {len(colors)} colors, {blank:.0%} blank{', solid' * solid}"
                 layers = picture.layers()
-                check(len(layers) <= 6 * len(colors), f"{label}: {len(layers)} signs")
+                check(len(layers) <= 6 * len(colors) * (1 + solid), f"{label}: {len(layers)} signs")  # the largest one is too long for 6
                 check_picture(picture, layers, (0, 0), label)
                 # They stand together on the left: 3 blocks wide, they end before the picture starts
                 check(len({right for *_, (right, _) in layers}) <= 1 and all(up in (-1, 0, 1) for *_, (_, up) in layers), f"{label}: signs in {layers}")
@@ -101,7 +105,7 @@ def test_place():
                 for text, *_ in layers:
                     widths = [sum(_BLANK_PX.get(char, 0) for char in line) for line in text.split("\n")]
                     check(max(widths) >= 235, f"{label}: a text {max(widths)} px wide, which could be in the normal font")
-                    check(not set(text) - set(_BLANK_PX) - set("\n") - set("".join(FILL_OF)), f"{label}: other characters")
+                    check(not set(text) - set(_BLANK_PX) - set("\n") - set(PIXEL_SOLID if solid else "".join(FILL_OF)), f"{label}: other characters")
                 # And with the signs in other places
                 for offset in ((cols * WIDTH / 2 + 2, 0), (cols * WIDTH / 2 + 7.5, 3.5), (cols * WIDTH / 2 + 1.7, -2.25)):
                     check_picture(picture, picture.layers(offset), offset, f"{label}, {offset}")
@@ -206,29 +210,31 @@ def test_colors():
     picture = image_to_pixels(image([[yellow] * 8] * 8, "RGB"), 8, colors=[*paints, "0000FF"], dither=False)
     check(picture.colors[picture.owner[0, 0]] == "FFB63B", "the nearest color is the one that looks the nearest")
     # Picked from the picture, and painted so that the game shows them as they are
-    for count in (4, 9):
-        picture = image_to_pixels(stripes, 40, 8, colors=count)
+    for count, solid in ((4, False), (9, False), (4, None), (9, True)):
+        picture = image_to_pixels(stripes, 40, 8, colors=count, solid=solid)
         off = abs(look(picture)[0, [0, 10, 20, 30]] - array([red, blue, white, dark]) / 255).max()
-        check(3 <= len(picture.colors) <= 4 and off < 0.01, f"{count} colors: {picture.colors}, {off:.3f} off")
-    orange = image_to_pixels(image([[(200, 100, 0)] * 8] * 8, "RGB"), 8, colors=3)
+        check(picture.solid == (solid is not False) and 3 + picture.solid <= len(picture.colors) <= 4 and off < 0.01, f"{count} colors, solid {solid}: {picture.colors}, {off:.3f} off")
+    orange = image_to_pixels(image([[(200, 100, 0)] * 8] * 8, "RGB"), 8, colors=3, solid=False)
     check(orange.colors == [_paint(array((200, 100, 0)) / 255)] and orange.fills.min() == 13, f"an orange as it is: {orange.colors}")
     check([_paint(array(color) / 255) for color in ((0, 0, 0), white, (124, 124, 124))] == ["000000", "FFFFFF", "606060"], "the paint of a color")
     check(abs(_shown("606060") - 124 / 255).max() < 1e-9 and list(_shown("FF0000")) == [1, 0, 0], "how the game shows a paint")
     rng = default_rng(8)
     photo = image((clip(rng.random((6, 9, 3)).repeat(6, 0).repeat(9, 1) + rng.normal(0, 0.02, (36, 81, 3)), 0, 1) * 255).round(), "RGB")
-    off = [abs(look(image_to_pixels(photo, 81, 36, colors=count, dither=False)) - array(photo) / 255).mean() for count in (4, 8, 16, 64)]
-    check(off[0] > 1.3 * off[1] > 1.6 * off[2] > 1.6 * off[3] and off[1] < 0.08 and off[2] < 0.055, f"more colors get closer: {off}")
+    for solid, most in ((False, (0.08, 0.055, 0.03)), (True, (0.1, 0.07, 0.02))):
+        off = [abs(look(image_to_pixels(photo, 81, 36, colors=count, dither=False, solid=solid)) - array(photo) / 255).mean() for count in (4, 8, 16, 64)]
+        check(off[0] > 1.3 * off[1] > 1.6 * off[2] > 1.6 * off[3] and all(a < b for a, b in zip(off[1:], most)), f"more colors get closer, solid {solid}: {off}")
     # A picture of one hue only, and one color for a picture that has more
     sepia = image([[(k, 0.8 * k, 0.6 * k) for k in range(0, 256, 5)]] * 8, "RGB")
-    picture = image_to_pixels(sepia, 52, 8, colors=8, dither=False)
+    picture = image_to_pixels(sepia, 52, 8, colors=8, dither=False, solid=False)
     off = abs(look(picture)[0] - array(sepia)[0] / 255).max(1)[20:]
     check(off.max() < 0.07, f"a sepia picture: {picture.colors}, {off.max():.3f} off")
-    one = image_to_pixels(stripes, 40, 8, colors=1, dither=False)
+    one = image_to_pixels(stripes, 40, 8, colors=1, dither=False, solid=False)
     check(one.owner is None and one.fills[0, 20] == 13 > one.fills[0, 0] > one.fills[0, 10] >= one.fills[0, 30], f"one color picked: {one.colors}, {one.fills[0, ::10]}")
     one = image_to_pixels(stripes, 40, 8, colors=["00FF00"])
     check(one.owner is None and 0 < one.fills[0, 0] < one.fills[0, 20], "one color: a gray picture in it")
     check(image_to_pixels(stripes, 40, 8, colors=["FF0000", "ff0000"]).colors == ["FF0000"], "the same color twice")
     check(image_to_pixels(image(zeros((8, 8))), 8, colors=4).layers() == [], "a black picture")
+    check_solid(stripes, photo)
     # A color that few parts would take isn't worth its signs, unless they are free
     values, colors = zeros((30, 60, 3)) + array([0.9, 0.1, 0.1]), array([[1, 0, 0], [0, 1, 0], [1, 0.2, 0.1]], dtype=float)
     values[4] = [0.1, 0.9, 0.1]
@@ -236,6 +242,32 @@ def test_colors():
         chosen = _colored(values, colors, price)
         check(set(chosen.ravel().tolist()) == wanted, f"with a price of {price}, the colors {set(chosen.ravel().tolist())}")
         check(1 not in wanted or (chosen[4] == 1).all() and (chosen[:4] == 2).all(), "each part with its color")
+
+
+def check_solid(stripes, photo):
+    """Pixels that are always full, in the color that is closest to their own."""
+    full, ramp = len(PIXEL_FILLS) - 1, image([range(256)] * 8)
+    picture = image_to_pixels(photo, 81, 36, colors=12)
+    seen, shown = array(photo) / 255, array([_shown(color) for color in picture.colors])
+    away, blank = ((seen[:, :, None] - shown) ** 2).sum(3), picture.fills == 0
+    check(picture.solid and set(picture.fills[~blank]) == {full} and (picture.owner == away.argmin(2))[~blank].all(), "each pixel takes the closest color")
+    check(0 < blank.sum() < 200 and (blank == ((seen ** 2).sum(2) < away.min(2))).all(), "or none if black is closer")
+    check(12 >= len(picture.colors) > 9 and min(shown.max(1)) < 0.5 < max(shown.max(1)), f"also the dark ones: {picture.colors}")
+    # A few grays, and one color
+    picture = image_to_pixels(ramp, 256, 8, solid=True)
+    check(len(picture.colors) == 8 and all(color[:2] == color[2:4] == color[4:] for color in picture.colors), f"eight grays: {picture.colors}")
+    check(abs(look(picture)[0, 26:, 0] - arange(26, 256) / 255).max() < 0.09, "and each pixel in the closest one")
+    check(not image_to_pixels(ramp, 256, 8).solid and not image_to_pixels(stripes, 40, 8, colors=["FF0000"]).solid, "the pixels have fills if the colors aren't picked")
+    white = image_to_pixels(ramp, 256, 8, colors=["FFFFFF"], solid=True)
+    check((white.fills[:, :127] == 0).all() and (white.fills[:, 129:] == full).all(), "in white only, the lighter half")
+    dark = image_to_pixels(ramp, 256, 8, colors=["FFFFFF"], solid=True, gamma=1.1)
+    check((dark.fills[0] > 0).sum() > 1.2 * (white.fills[0] > 0).sum(), "and more of it if it is lighter")
+    names = image_to_pixels(stripes, 40, 8, colors=["FF0000", "300000", "0000FF", "FFFFFF"], solid=True)
+    check([names.colors[k] for k in names.owner[0, [0, 10, 20, 30]]] == ["FF0000", "0000FF", "FFFFFF", "300000"], "the given colors")
+    check(image_to_pixels(ramp, 256, 8, colors=6, black=0.5).fills[0].tolist() == [0] * 128 + [full] * 128, "black=0.5 leaves the darker half blank")
+    deep = image([[(0, 0, 90)] * 8 + [(200, 200, 255)] * 8 + [(0, 0, 160)] * 8] * 8, "RGB")
+    picture = image_to_pixels(deep, 24, 8, colors=["C8C8FF", "0000FF"], solid=True)
+    check(picture.fills[0, ::8].tolist() == [0, full, full] and picture.owner[0, 16] == 1, f"what is closer to black than to any color is blank: {picture.fills[0, ::8]}")
 
 
 def test_sources():

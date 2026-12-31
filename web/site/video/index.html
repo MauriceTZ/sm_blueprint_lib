@@ -57,14 +57,16 @@
         <div class="pair">
           <label class="number">Colors <span><select name="palette">
             <option value="color">From the file</option>
-            <option value="gray">White and gray</option>
+            <option value="gray">Grays</option>
             <option value="white">Only white</option>
           </select></span></label>
           <label class="number" id="many">How many <span><input type="number" name="colors" value="32" min="2" max="64" step="1" required></span></label>
         </div>
         <label class="number">Brightness <span class="range">darker <input type="range" name="brightness" value="0" min="-10" max="10" step="1"> lighter</span></label>
         <label class="number">Leave blank what is darker than <span><input type="number" name="black" value="10" min="0" max="90" step="1" required> %</span></label>
-        <label class="check"><input type="checkbox" name="dither" checked>
+        <label class="check"><input type="checkbox" name="solid" checked>
+          <span><b>Solid pixels</b> What is dark takes a dark color. Without this, it has thinner pixels: fewer Digital Signs, but the gaps can be seen from close.</span></label>
+        <label class="check" id="mix" hidden><input type="checkbox" name="dither" checked>
           <span><b>Mix pixels for the tones in between (Dithering)</b> Smoother pictures. Disable this for flat drawings.</span></label>
         <label class="check"><input type="checkbox" name="invert">
           <span><b>Invert the colors</b> For dark drawings on a light background.</span></label>

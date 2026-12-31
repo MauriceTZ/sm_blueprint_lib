@@ -1,6 +1,6 @@
-"""A TV made of Digital Signs that plays a GIF or a video in small pixels with different fills (see
-sign_pixels.py): a frame takes up to 6 signs for each color of its text, and a Timer. What stays the
-same for a while is in signs that several frames share.
+"""A TV made of Digital Signs that plays a GIF or a video in small pixels (see sign_pixels.py): a frame
+takes up to 6 signs for each color of its text, and a Timer. What stays the same for a while is in
+signs that several frames share.
 
 The text shows right on the surface of a black block, the screen. The bodies of the signs, glitch-welded in 3 spots
 one over another, are inside the left side of the bezel, and blanks at the start of each line push the text over the
@@ -28,9 +28,9 @@ _MOST_STEADY = 0.25  # where fit_steady() gives up: the parts of the picture are
 def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
                pos: Pos | Sequence | None = (0, 0, 0), *, frame_ticks: int | None = None, start: float = 0.0,
                duration: float | None = None, max_frames: int | None = None, colors=None, gamma: float = _EYE,
-               black: float = _BLACK, dither: bool = True, invert: bool = False, steady: float = _STEADY,
-               backdrop: str = "000000", bezel: str = "1B262D", loop: bool = True, switch: bool = True,
-               doglitchweld: bool = True) -> SignAnimation:
+               black: float = _BLACK, dither: bool = True, invert: bool = False, solid: bool | None = None,
+               steady: float = _STEADY, backdrop: str = "000000", bezel: str = "1B262D", loop: bool = True,
+               switch: bool = True, doglitchweld: bool = True) -> SignAnimation:
     """A TV that plays a GIF or a video. With 64 cols it is 12 blocks wide.
 
     source: a GIF, WebP or APNG (a path or a PIL image, needs Pillow), a video (a path, needs PyAV: pip install av), a
@@ -40,8 +40,8 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
         stands on the ground, z = 0, from x = 0 on.
     frame_ticks, start, duration, max_frames: as in animation_to_grid: ticks per frame (40 per second; None: at its own
         speed) and the part to use.
-    colors, gamma, black, dither, invert: as in image_to_pixels. By default, white and dark gray; with
-        colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text.
+    colors, gamma, black, dither, invert, solid: as in image_to_pixels. By default, white and dark gray; with
+        colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text. colors=32 is in color.
     steady: how much error is worth not drawing a part of the picture again, 0-1 (see animation_to_pixels). More makes a
         smaller blueprint: check with packet_size(bp) that the game can place it, or find the least one with fit_steady.
     backdrop, bezel: the colors of the screen and of what goes around it.
@@ -54,7 +54,8 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     else:
         frames, frame_ticks = animation_to_pixels(source, cols, rows, frame_ticks=frame_ticks, start=start,
                                                   duration=duration, max_frames=max_frames, colors=colors, gamma=gamma,
-                                                  black=black, dither=dither, invert=invert, steady=steady)
+                                                  black=black, dither=dither, invert=invert, solid=solid,
+                                                  steady=steady)
     width, height = (max(frame.blocks[k] for frame in frames) for k in (0, 1))
     wide, tall = math.ceil(width + 2 * _MARGIN), max(2, math.ceil(height + 2 * _MARGIN))
     # On the ground is `enable`, which hangs under the bezel

@@ -1,5 +1,5 @@
-"""TVs made of Digital Signs that show pictures and videos in small pixels with different fills, for smooth grays
-(sm.sign_video, see src/sm_blueprint_lib/sign_pixels.py).
+"""TVs made of Digital Signs that show pictures and videos in small pixels: solid ones in color, or with different fills
+for grays (sm.sign_video, see src/sm_blueprint_lib/sign_pixels.py).
 
 Run it from the repository root:
     python demo_sign_video.py              -> blueprints "Sign video test card" and "Sign video test"
@@ -84,6 +84,11 @@ def command_line():
     parser.add_argument("--colors", type=text_colors, metavar="N",
                         help="a color picture with up to N colors, 64 at most, picked from it, or with these ones: "
                              "FF0000,00FF00,0000FF. More of them take a bit more of the packet")
+    parser.add_argument("--solid", action=argparse.BooleanOptionalAction,
+                        help="draw all the pixels full, the dark ones in a dark color, instead of thinner ones of a "
+                             "brighter color. It looks better and takes more signs. For a gray picture, with 8 grays, "
+                             "or only black and white with --gray 1 (default: only if the colors are picked from the "
+                             "picture)")
     parser.add_argument("--start", type=float, default=0, metavar="SECONDS", help="where to start in the video")
     parser.add_argument("--seconds", type=float, metavar="SECONDS", help="how much of it to use (default: all)")
     parser.add_argument("--ticks", type=int, metavar="N",
@@ -98,7 +103,8 @@ def command_line():
                              "makes the blueprint smaller, but what barely moves stays still and there are fewer "
                              f"colors in each part (default: the least that the game can place, from {_STEADY} on)")
     parser.add_argument("--no-dither", action="store_false", dest="dither",
-                        help="use the nearest fill for each pixel instead of mixing two; better for flat drawings")
+                        help="use the nearest fill for each pixel instead of mixing two; better for flat drawings "
+                             "(solid pixels never mix)")
     parser.add_argument("--invert", action="store_true", help="for dark drawings on a light background")
     parser.add_argument("--spread", action="store_true",
                         help="put the logic behind the TV, one part per block, instead of all of it in one block")
@@ -277,8 +283,8 @@ def main():
         def build(steady):
             frames, ticks = animation_to_pixels(
                 args.file, args.cols, args.rows, frame_ticks=args.ticks, start=args.start, duration=args.seconds,
-                colors=args.colors or GRAYS[:args.gray], gamma=args.gamma, black=args.black, dither=args.dither,
-                invert=args.invert, steady=steady)
+                colors=args.colors or (None if args.solid and args.gray == 2 else GRAYS[:args.gray]), gamma=args.gamma,
+                black=args.black, dither=args.dither, invert=args.invert, solid=args.solid, steady=steady)
             bp = Blueprint()
             tv = sign_video(bp, frames, pos=None, frame_ticks=ticks, switch=args.switch, doglitchweld=not args.spread)
             rows, cols = frames[0].fills.shape
