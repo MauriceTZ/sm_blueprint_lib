@@ -16,8 +16,8 @@ from collections import Counter, defaultdict
 
 from mido.midifiles import meta
 
-# The library's own __init__ files import everything, and the preview and the screens need pygame, moderngl and imgui,
-# which aren't here. With these empty packages in their place, only what the converter uses is imported.
+# The library's own __init__ files import everything. With these empty packages in their place, only what the converter
+# uses is imported, so the page starts sooner and needs fewer packages.
 for name in ("sm_blueprint_lib", "sm_blueprint_lib.prebuilds"):
     package = types.ModuleType(name)
     package.__path__ = [os.path.join(os.path.dirname(os.path.abspath(__file__)), *name.split("."))]
