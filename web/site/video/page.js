@@ -233,7 +233,7 @@ const changed = converter({
   },
 
   result(clip, answer) {
-    const { order, ticks, blocks, steady, packet, limit } = answer;
+    const { order, ticks, blocks, steady, packet, limit, signs } = answer;
     makeTV(clip, answer);
     view("tv");
     $("compare").hidden = false;
@@ -243,20 +243,30 @@ const changed = converter({
       ? `It plays ${count(order.length, "frame")} at ${number(Math.round(400 / ticks) / 10)} per second, ${number(Math.round(seconds * 10) / 10)} s in all, on ${where}.`
       : `It shows the picture on ${where}.`];
     lines.push(packet <= limit
-      ? `The game places blueprints of up to ${kilobytes(limit)}, and this one has ${kilobytes(packet)}.`
+      ? `It has ${count(signs, "Digital Sign")} and ${kilobytes(packet)}. The game places blueprints of up to ${kilobytes(limit)}.`
       : `The game won't place it: it has ${kilobytes(packet)} and the limit is ${kilobytes(limit)}.`);
-    if (packet > most) {
-      const room = .95 * most / packet;
-      const other = [`a width of ${Math.floor(fields.cols * room ** .6)} pixels`];
+    if (packet > most || signs > fields.signs) {
+      const over = [];
+      if (packet <= limit && packet > most) over.push(`be as small as ${kilobytes(most)}`);
+      if (signs > fields.signs) over.push(`have as few as ${count(fields.signs, "Digital Sign")}`);
+      // How much each option has to change: tried on several videos, it's enough nearly always
+      const [size, many] = [most / packet, fields.signs / signs].map(part => Math.min(1, .95 * part));
+      const room = Math.min(size, many), width = Math.floor(fields.cols * Math.min(size ** .7, many ** 1.1));
+      const other = [`a width of ${Math.max(8, width)} pixels`];
       if (moves) {
-        const rate = RATES.find(rate => rate <= 40 / ticks * room);
-        other.push(`a length of ${Math.floor(seconds * room * 10) / 10} s`);
+        const length = Math.floor(seconds * room ** 1.2 * 10) / 10, pictures = new Set(order).size / seconds;
+        const rate = RATES.find(rate => rate <= pictures * room ** 1.6);
+        if (length) other.push(`a length of ${length} s`);
         if (rate) other.push(`${Math.round(rate * 10) / 10} frames per second`);
       }
-      lines.push(`${packet <= limit ? `It can't be as small as ${kilobytes(most)}. ` : ""}Try with ${other.join(", or ")}.`);
+      lines.push(`${over.length ? `It can't ${over.join(", or ")}. ` : ""}Try with ${other.join(", or ")}.`);
     } else if (steady > .06) {
-      lines.push("To fit, the parts of the picture that barely change stay still, and each one has fewer colors. " +
-        "It will be sharper with a smaller width, a shorter part or fewer frames per second.");
+      const other = ["a smaller width"];
+      if (moves) other.push("a shorter part", "fewer frames per second");
+      if (signs / fields.signs > packet / most) other.push("more Digital Signs");
+      lines.push((moves ? "To fit, the parts of the picture that barely change stay still, and each one has fewer colors. "
+        : "To fit, each part of the picture has fewer colors. ") +
+        `It will be sharper with ${other.join(", ").replace(/, (?=[^,]*$)/, " or ")}.`);
     }
     return lines;
   },

@@ -179,14 +179,24 @@ What is dark can be drawn in two ways, and `solid` chooses one:
 
 In color, both take about the same size for the same quality. A lower `gamma` than 2.2 makes a dark video lighter.
 
-How large a video can be depends on its text. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
+How large a video can be depends on its text and on its signs. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
 
-So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint, but what barely moves stays still and the colors get rougher. `fit_steady` looks for the least `steady` with which a video fits:
+The signs slow the game down. Each one runs its script in every step of the game's logic, 40 per second, even while it is off or out of sight, and nothing in a blueprint avoids that, so what counts is how many there are. This is what TVs of 96x64 pixels left on a PC where the game draws 165 frames per second without them:
+
+| signs | frames per second |
+|---|---|
+| 2462 | 85 |
+| 4957 | 28 (40 while it is off) |
+
+`sm.SMOOTH_SIGNS`, 2000, is a good limit: by those numbers, they leave about 100 there. With many more, the picture also stutters, as each step takes longer than a frame.
+
+So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint with fewer signs, but what barely moves stays still and the colors get rougher. `fit_steady` looks for the least `steady` with which a video stays under both limits:
 ```python
 def build(steady):
     bp = sm.Blueprint()
     return bp, sm.sign_video(bp, "clip.mp4", cols=140, colors=64, pos=None, steady=steady)
-bp, tv, size, steady = sm.fit_steady(build)  # size is over sm.MAX_PACKET if not even the most that it tries is enough
+bp, tv, size, signs, steady = sm.fit_steady(build, signs=sm.SMOOTH_SIGNS)  # without signs, as many as it takes
+# size is over sm.MAX_PACKET, or signs over its limit, if not even the most steady that it tries is enough
 ```
 For a video of 5 s, 70 frames in which nearly everything moves, it was:
 
@@ -198,7 +208,7 @@ For a video of 5 s, 70 frames in which nearly everything moves, it was:
 | 200x216 | 64 | 0.101 |
 | 300x324 | 64 | 0.170 |
 
-From 0.1 on, blocks start to be visible, and 0.25 is the most that it tries. 16 colors take a third less than 64. If a video still looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`.
+From 0.1 on, blocks start to be visible, and 0.25 is the most that it tries. 16 colors take a third less than 64. If a video still looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`, or give it more signs.
 
 `animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one, with `fit_steady`: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 
@@ -470,7 +480,7 @@ Some useful options of `midi_converter()`:
 `python test_midi_simulation.py` checks the converter without opening the game: it simulates the generated circuit with `LogicSimulator` and compares every note with the MIDI file. `python benchmark_midi_compression.py` compares the part count of every file in `demo_MIDIs` with zip and its LZ77 floor.
 
 ### The converters' site
-[mauricetz.github.io/sm_blueprint_lib](https://mauricetz.github.io/sm_blueprint_lib) has a page for each converter, [/midi](https://mauricetz.github.io/sm_blueprint_lib/midi) and [/video](https://mauricetz.github.io/sm_blueprint_lib/video), and a menu to choose one. They run this library in the browser with [Pyodide](https://pyodide.org), so the files aren't uploaded anywhere. The site is in `web/`: `python web/build.py --serve` opens it on your computer, and GitHub publishes it with each change in `main` (`.github/workflows/site.yml`). `python test_web.py` checks it.
+[mauricetz.github.io/sm_blueprint_lib](https://mauricetz.github.io/sm_blueprint_lib) has a page for each converter, [/midi](https://mauricetz.github.io/sm_blueprint_lib/midi) and [/video](https://mauricetz.github.io/sm_blueprint_lib/video), and a menu to choose one. They run this library in the browser with [Pyodide](https://pyodide.org), so the files aren't uploaded anywhere. The one of videos keeps a TV under 512 KB and 2000 signs, as `fit_steady` does, and both limits can be changed there. The site is in `web/`: `python web/build.py --serve` opens it on your computer, and GitHub publishes it with each change in `main` (`.github/workflows/site.yml`). `python test_web.py` checks it.
 
 
 #### Grid Layouts

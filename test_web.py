@@ -30,8 +30,8 @@ import build
 SONGS = sorted((ROOT / "demo_MIDIs").glob("*.[mM][iI][dD]"))
 # The options that the pages have when they open, as they give them to Python
 VIDEO_OPTIONS = dict(cols=48, rows=32, colors=32, solid=True, gamma=2.2, black=0.1, dither=True, invert=False, start=0,
-                     duration=None, frame_ticks=2, loop=True, limit=512 * 1024, doglitchweld=True, switch=True, backdrop="000000",
-                     bezel="1B262D")
+                     duration=None, frame_ticks=2, loop=True, limit=512 * 1024, signs=2000, doglitchweld=True, switch=True,
+                     backdrop="000000", bezel="1B262D")
 OPTIONS = dict(dosustain=True, tryImitateInstruments=True, transpose=0, speed=1, compress=True, compress_max_error=2,
                doglitchweld=True, color="000000", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D",
                color_percussion="A9831C")
@@ -97,8 +97,10 @@ def check_site(site):
     parameters = set(signature(library.midi_converter).parameters)
     check(fields["midi"] == set(OPTIONS) <= parameters, "each field of the MIDI page is a parameter of midi_converter()")
     parameters = set(signature(library.sign_video).parameters)
-    own = {"palette", "brightness", "limit"}  # the ones that the page turns into others
+    own = {"palette", "brightness", "limit", "signs"}  # the ones that the page turns into others
     check(fields["video"] - own <= parameters and own <= fields["video"], "each field of the video page is a parameter of sign_video()")
+    most = [int(re.search(rf'name="{name}" value="(\d+)"', pages["video"])[1]) for name in ("limit", "signs")]
+    check(most == [library.MAX_PACKET // 1024, library.SMOOTH_SIGNS], f"and its limits are the ones of the library: {most}")
     sizes = [float(size) for size in re.search(r"PIXEL_BLOCKS = \[(.+?), (.+?)\]", code["video/page.js"]).groups()]
     check(all(abs(size - real) < 0.0001 for size, real in zip(sizes, library.PIXEL_BLOCKS)), f"the video page knows the size of a pixel: {sizes}")
     # In new interpreters without anything else: importing them here could use what the library already imported
@@ -207,7 +209,7 @@ def check_videos(converter, folder):
     def same_as_library(pictures, steady=0.03, **options):
         """Whether the last blueprint is the one that the library makes."""
         options = {**VIDEO_OPTIONS, "pos": None, "steady": steady, **options}
-        del options["limit"]
+        del options["limit"], options["signs"]
         blueprint = library.Blueprint()
         library.sign_video(blueprint, pictures, **options)
         return renumbered(library.dump_string_from_blueprint(blueprint)) == renumbered(output.read_text())
@@ -222,6 +224,7 @@ def check_videos(converter, folder):
         answer = answer_to(size=[96, 64], **changes)
         parts = json.loads(output.read_text())["bodies"][0]["childs"]
         check(same_as_library(shown, **changes) and sum(answer["parts"].values()) == len(parts) and answer["packet"] <= answer["limit"]
+              and answer["signs"] == answer["parts"]["SmallDigitalSign"] <= 2000
               and answer["order"] == [k for k in range(12) for _ in range(2)] and answer["ticks"] == changes.get("frame_ticks", 2),
               f"a video: {len(parts)} parts, {answer['packet']} bytes" + (f" with {changes}" if changes else ""))
     picture = asarray(Image.frombytes("RGB", (48, 32), look.read_bytes()[:48 * 32 * 3]), dtype=float)
@@ -234,6 +237,10 @@ def check_videos(converter, folder):
     check(answer["packet"] <= 16 * 1024 and answer["steady"] > 0.03 and "most" in answer["log"], f"it can take less: {answer['packet']} bytes, with steady {answer['steady']}")
     answer = answer_to(size=[96, 64], limit=2000)
     check(answer["packet"] > 2000 and answer["steady"] == 0.25 and "problem" not in answer, "or as little as possible")
+    answer = answer_to(size=[96, 64], signs=250)
+    check(answer["signs"] <= 250 and answer["steady"] > 0.03 and "250" in answer["log"], f"and fewer signs: {answer['signs']}, with steady {answer['steady']}")
+    answer = answer_to(size=[96, 64], signs=10)
+    check(answer["signs"] > 10 and answer["steady"] == 0.25 and "problem" not in answer, f"or as few as possible: {answer['signs']}")
 
     pictures[0].save(source, format="GIF", save_all=True, append_images=pictures[1:], duration=150)
     size = json.loads(converter.open_picture(source))

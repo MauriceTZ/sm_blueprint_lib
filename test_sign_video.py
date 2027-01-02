@@ -10,7 +10,7 @@ import random
 import sys
 from collections import Counter
 
-from numpy import arange, array, clip, flatnonzero, full, maximum, pad, where, zeros
+from numpy import arange, array, clip, flatnonzero, full, interp, log, maximum, pad, where, zeros
 from numpy.random import default_rng
 
 from src.sm_blueprint_lib import *
@@ -568,34 +568,75 @@ def test_play():
 
 
 def test_fitted():
-    """fit_steady finds the least `steady` with which a video fits in the packet of the game."""
+    """fit_steady finds the least `steady` with which a video fits in the packet of the game and in a number of signs."""
     module = sys.modules[fit_steady.__module__]
-    real, module.packet_size = module.packet_size, lambda size: size
-    try:
-        for start, slope in ((0.4, 0.5), (1.1, 0.5), (2, 0.3), (2, 1.2), (5, 1.0), (1.02, 0.1), (9, 0.6), (30, 1.8)):
-            size = lambda steady: round(start * MAX_PACKET * (0.03 / steady) ** slope * (1 + 0.02 * math.sin(900 * steady)))
-            tries, said = [], []
-            _, _, got, steady = fit_steady(lambda steady: (tries.append(steady), size(steady), None)[1:],
-                                           report=lambda *what: said.append(what))
-            check(said == [(one, size(one)) for one in tries[:-1]], f"it reports {said} after {tries}")
-            label = f"{start} times the packet, {slope}"
-            check(got == size(steady) and len(tries) <= 6 and max(tries) <= 0.25, f"{label}: {got} with {steady}, after {tries}")
-            check(round(steady, 3) == steady, f"{label}: {steady} isn't what it prints")
+    real, module.packet_size = module.packet_size, lambda text: int(text.split()[0])
+
+    def fitted(size, count=lambda steady: 0, *args, **options):
+        """What fit_steady does for TVs of a size and a count of signs, both given as functions of steady: (size, signs,
+        steady) of the one that it gives, and the ones that it tries."""
+        tries, said = [], []
+
+        def build(steady):
+            tries.append(steady)
+            return f"{round(size(steady))} " + SHAPEID.Small_Digital_Sign * round(count(steady)), steady
+        _, rest, *got = fit_steady(build, *args, report=lambda *what: said.append(what), **options)
+        check(said == [(one, round(size(one)), round(count(one))) for one in tries[:-1]], f"it reports {said} after {tries}")
+        check(rest == tries[-1] == got[2] and len(tries) <= 8 and max(tries) <= 0.25, f"{got} after {tries}")
+        check(round(got[2], 3) == got[2], f"{got[2]} isn't what it prints")
+        return *got, tries
+
+    fall = lambda start, slope: lambda steady: start * (0.03 / steady) ** slope * (1 + 0.02 * math.sin(900 * steady))
+    nothing = lambda steady: 1000
+    for start, slope in ((0.4, 0.5), (1.1, 0.5), (2, 0.3), (2, 1.2), (5, 1.0), (1.02, 0.1), (9, 0.6), (30, 1.8)):
+        # The same for both limits: the packet, and the signs
+        for most, label in ((MAX_PACKET, "times the packet"), (SMOOTH_SIGNS, "times the signs")):
+            taken = fall(start * most, slope)
+            of_packet = most == MAX_PACKET
+            got = fitted(taken) if of_packet else fitted(nothing, taken, signs=most)
+            value, steady, label = got[0 if of_packet else 1], got[2], f"{start} {label}, {slope}"
             if start < 1:
-                check(steady == 0.03, "a video that fits, as good as it can be")
-            elif size(0.25) < MAX_PACKET:
-                check(0.85 * MAX_PACKET < got <= MAX_PACKET, f"{label}: {got / MAX_PACKET:.3f} of it after {len(tries)} tries")
+                check(steady == 0.03 and len(got[3]) == 1, f"{label}: as good as it can be")
+            elif taken(0.25) < most:
+                check(0.85 * most < value <= most, f"{label}: {value / most:.3f} of it after {got[3]}")
             else:
                 check(steady == 0.25, f"{label}: it stops at {steady}")
-        check(fit_steady(lambda steady: (9 * MAX_PACKET, None), 0.07)[3] == 0.07, "a given one is left as it is")
-        half = fit_steady(lambda steady: (round(MAX_PACKET * (0.03 / steady) ** 0.7), None), limit=MAX_PACKET // 2)[2]
-        check(0.4 * MAX_PACKET < half <= MAX_PACKET // 2, f"with half the limit it takes {half / MAX_PACKET:.2f} of the packet")
-        # A size that goes down in a step never gets close to the limit
-        step, tries = (lambda steady: MAX_PACKET * (2 if steady < 0.0555 else 0.5)), []
-        got = fit_steady(lambda steady: (tries.append(steady), step(steady), None)[1:])
-        check(got[2] == 0.5 * MAX_PACKET and len(tries) <= 6 and got[3] == min(value for value in tries if value > 0.0555), f"a step: {got[2:]} after {tries}")
-    finally:
-        module.packet_size = real
+    # Nothing counts the signs without a limit for them, and a given steady is left as it is
+    check(fitted(nothing, lambda steady: 9000)[2] == 0.03, "signs without a limit")
+    check(fitted(lambda steady: 9 * MAX_PACKET, lambda steady: 9000, 0.07, signs=SMOOTH_SIGNS)[:3] == (9 * MAX_PACKET, 9000, 0.07), "a given one is left as it is")
+    half = fitted(fall(MAX_PACKET, 0.7), limit=MAX_PACKET // 2)[0]
+    check(0.4 * MAX_PACKET < half <= MAX_PACKET // 2, f"with half the limit it takes {half / MAX_PACKET:.2f} of the packet")
+    # With both, the one that asks for more rules: here the packet, here the signs, and here first one and then the other
+    for size, signs, rules in ((fall(3 * MAX_PACKET, 0.8), fall(2500, 0.8), 0), (fall(1.2 * MAX_PACKET, 0.8), fall(6000, 0.8), 1),
+                               (fall(2 * MAX_PACKET, 2), fall(3000, 0.4), 1)):
+        *got, tries = fitted(size, signs, signs=SMOOTH_SIGNS)
+        taken = got[0] / MAX_PACKET, got[1] / SMOOTH_SIGNS
+        check(max(taken) <= 1 and taken[rules] > 0.85 and max(taken) == taken[rules], f"both limits: {taken} of them after {tries}")
+    # Signs that fall faster and faster, as those of a ball that is no longer worth drawing (measured on a video), and
+    # sizes that go down in a step, so nothing is close to the limit
+    measured = {0.03: 4957, 0.048: 4274, 0.069: 3360, 0.091: 2787, 0.109: 2111, 0.131: 1021, 0.144: 494, 0.158: 107, 0.25: 84}
+    ball = lambda steady: math.exp(interp(math.log(steady), log(list(measured)), log(list(measured.values()))))
+    for most in (500, 1000, 1500, 2000, 2500, 3000, 4000):
+        got = fitted(nothing, ball, signs=most)
+        check(0.8 * most < got[1] <= most, f"a ball: {got[1]} signs of {most} after {got[3]}")
+    for edge in (0.0405, 0.0555, 0.0705, 0.0905, 0.1205, 0.1805, 0.2305):
+        got = fitted(lambda steady: MAX_PACKET * (2 if steady < edge else 0.5))
+        check(got[0] == 0.5 * MAX_PACKET and edge < got[2] == min(value for value in got[3] if value > edge), f"a step at {edge}: {got}")
+    module.packet_size = real
+
+    # A real one, as a Blueprint and as its JSON: the signs are all the ones that it has
+    rng = random.Random(2)
+    pictures = [image([[rng.randrange(256) if x // 20 == k else 90 + x for x in range(120)] for _ in range(72)]) for k in range(6)]
+    count = lambda bp: sum(isinstance(part, SmallDigitalSign) for part in bp.all_parts())
+    for dump in (lambda bp: bp, dump_string_from_blueprint):
+        def build(steady):
+            bp = Blueprint()
+            sign_video(bp, pictures, 60, steady=steady, colors=8)
+            return dump(bp), bp
+        free, most = fit_steady(build), 60
+        got = fit_steady(build, signs=most)
+        check(free[3] == count(free[1]) > most >= got[3] == count(got[1]) and got[4] > free[4] == 0.03 and got[2] == packet_size(got[1]),
+              f"a real one: from {free[2:]} to {got[2:]}")
 
 
 if __name__ == "__main__":
