@@ -10,7 +10,7 @@ from shared import SITE, Problem, answer, packer, parts_of, tell
 from sm_blueprint_lib.blueprint import Blueprint
 from sm_blueprint_lib.prebuilds.sign_video import fit_steady, sign_video
 from sm_blueprint_lib.sign_grid import _sampled, _timed
-from sm_blueprint_lib.sign_pixels import _ASPECT, PIXEL_FILLS, _shown, animation_to_pixels
+from sm_blueprint_lib.sign_pixels import PIXEL_FILLS, _aspect, _shown, animation_to_pixels
 from sm_blueprint_lib.utils import MAX_PACKET, dump_string_from_blueprint
 
 _BRIGHT = array([bright for bright, _ in PIXEL_FILLS])
@@ -68,8 +68,8 @@ def convert(source, options, output, look):
     part = options.pop("start", 0), options.pop("duration", None)
     tv_options = {name: options.pop(name) for name in ("backdrop", "bezel", "loop", "switch", "doglitchweld")}
     # The file is read only once, although the TV may be made several times
-    small, picks, ticks = _sampled(_frames(source, *size) if size else source, cols, rows, _ASPECT, ticks, *part, None,
-                                   options["invert"])
+    small, picks, ticks = _sampled(_frames(source, *size) if size else source, cols, rows, _aspect(options["solid"]), ticks,
+                                   *part, None, options["invert"])
     pictures = [small[i] for i in picks]
 
     def build(steady):

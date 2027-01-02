@@ -1,25 +1,27 @@
 """Pictures and videos for Digital Signs made of small square pixels, solid or with different fills.
 
-In sign_grid, a cell of a picture is a character, 27x67 px of the font. A pixel here is 12 px wide and a sixth of a
-line tall, 11.2 px, so 13.5 of them take the place of a cell. It works because of what signs do with text, seen in
-game with the small letters of sign_character_screen:
+In sign_grid, a cell of a picture is a character, 27x67 px of the font. A pixel here is a sixth of a line tall, 11.2
+px, and 10 px wide if it is solid or 12 if it has a fill, so 16 or 13.5 of them take the place of a cell. It works
+because of what signs do with text, seen in game with the small letters of sign_character_screen:
 
 - Marks. The combining ones take no width, so several of them can go over one blank, and each one draws its part of the
-  pixel. The ones that go over a letter cover it all between a few of them (PIXEL_SOLID). The ones that go under it leave
-  gaps, and PIXEL_FILLS has the marks of 13 fills, up to 4 each, which grow from a thin line to a nearly solid square.
-  The game cuts every character at about half of its alpha instead of blending its soft edges, so a fill gives the
-  light of the area that its marks cover together, however much they overlap.
-  How bright each one looks was measured on a screenshot of the test card of demo_sign_video.py.
-- Columns. The blanks of 12, 24 and 48 px are 1, 2 and 4 pixels wide. A text with only blanks and marks has no width
-  for the game when it centers it, so every line starts right at the center of its sign, whatever it draws.
-- Rows. A sign draws one of every 6 rows, a line of text each. 6 signs, moved by sixths of a line with empty lines and
-  up to a block up or down (sign_grid._raised), draw all of them.
+  pixel. The game cuts every character at about half of its alpha instead of blending its soft edges, so what they draw
+  is the area that they cover together, however much they overlap.
+  In a solid pixel (PIXEL_SOLID) they cover it all, with the pen in two places of it, and up to 2 px of its neighbors.
+  PIXEL_FILLS has the marks of 13 fills, up to 4 each, which grow from a thin line to a nearly solid square. How bright
+  each one looks was measured on a screenshot of the test card of demo_sign_video.py.
+- Columns. The blanks between the marks are 5 and 10 px wide in solid pixels, and 12, 24 and 48, which are 1, 2 and 4
+  pixels, with fills. A text with only blanks and marks has no width for the game when it centers it, so every line
+  starts right at the center of its sign, whatever it draws.
+- Rows. A line of text is as tall as 6 pixels. Solid ones can go over the letters, and under them, just 3 rows lower, so
+  a sign draws two of every 6 rows, and 3 signs draw all of them, moved by sixths of a line with empty lines and up to a
+  block up or down (sign_grid._raised). Fills only go under the letters, so they take 6 signs.
 
-So a picture takes 6 signs for each color of its text, whatever its size, and each frame of a video as many. Only very
-long texts are split in more (_LONGEST).
+So a picture takes 3 signs for each color of its text, 6 with fills, whatever its size, and each frame of a video as
+many. Only very long texts are split in more (_LONGEST).
 
-Colors. What is dark can be drawn in two ways, and in both a picture looks as bright as it is on a screen (`gamma` makes
-it lighter or darker):
+Colors. What is dark can be drawn in two ways, and in both a picture looks as bright as it is on a screen (`gamma`
+makes it lighter or darker):
 - `solid`: all the pixels are full, in the color closest to their own, so what is dark takes a dark color. It looks
   better, with no gaps at all, and it is what color pictures do by default. But each tone is a color of text, with its
   own signs.
@@ -39,22 +41,23 @@ more than 512 KB ("Sending packet is too large", in its console). Nearly all of 
 """
 import math
 from dataclasses import dataclass
-from itertools import accumulate
+from itertools import accumulate, product
 
 from numpy import (add, append, arange, array, asarray, clip, concatenate, flatnonzero, float32, full, inf, interp,
-                   logical_or, maximum, minimum, moveaxis, ndarray, ones, quantile, repeat, searchsorted, stack, tile,
-                   where, zeros)
+                   logical_or, maximum, minimum, moveaxis, ndarray, ones, pad, quantile, repeat, searchsorted, stack,
+                   tile, where, zeros)
 from numpy.random import default_rng
 
 from .sign_grid import (_BLACK, _LINE_MIDDLE, _SAME_COLOR, LINE_PX, PX_BLOCKS, _blanks, _hex, _raised, _rgb, _sampled,
                         _small)
 
-__all__ = ["PIXEL_PX", "PIXEL_BLOCKS", "PIXEL_FILLS", "PIXEL_SOLID", "GRAYS", "PixelPicture", "shared_layers",
-           "image_to_pixels", "animation_to_pixels"]
+__all__ = ["PIXEL_PX", "PIXEL_BLOCKS", "PIXEL_FILLS", "SOLID_PX", "SOLID_BLOCKS", "PIXEL_SOLID", "GRAYS",
+           "PixelPicture", "shared_layers", "image_to_pixels", "animation_to_pixels"]
 
 PIXEL_PX = 12, LINE_PX / 6  # width and height of a pixel in px of the font
-PIXEL_BLOCKS = tuple(px * PX_BLOCKS["small"] for px in PIXEL_PX)  # 0.108 x 0.100 blocks, always in the small font
-_ASPECT = PIXEL_PX[1] / PIXEL_PX[0]
+SOLID_PX = 10, LINE_PX / 6  # and the ones of a solid pixel
+# The same in blocks, always in the small font: 0.108 x 0.100 and 0.090 x 0.100
+PIXEL_BLOCKS, SOLID_BLOCKS = (tuple(px * PX_BLOCKS["small"] for px in size) for size in (PIXEL_PX, SOLID_PX))
 # (how bright it looks next to the fullest one, 0-1; its marks), from blank to the fullest, which covers 91% of the
 # pixel. Found by a search over the font for fills that are as round and as symmetric as they can be, so a gradient
 # doesn't change its texture. The brightness is the one of a TV that takes most of the screen, 1.06 px of it for a px of
@@ -65,7 +68,9 @@ PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u03
                (0.64, "\u031e\u0353"), (0.67, "\u0353\u0359"), (0.705, "\u031f\u0353\u0359"),
                (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
                (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
-PIXEL_SOLID = "\u030a\u030d\u030e\u0364\u1ddf"  # the marks that cover a whole pixel
+# The marks that cover a whole pixel, at each one of the two stops of the pen in it: the ones that go over the letters,
+# and the ones that go under them, for the row 3 pixels lower
+PIXEL_SOLID = (("\u0313\u0314\u0343", "\u0312\u0343"), ("\u0319\u0327\u1dca", "\u0321\u0329\u1ab9"))
 GRAYS = ["FFFFFF", "606060"]  # the colors of the text by default: white, and a dark gray for the shadows
 _SOLID_GRAYS = 8  # and how many grays are picked if the pixels are solid
 _STEP = 0.08  # the shades of a color are at least this far apart: the fewer different pixels there are, the more a text
@@ -80,10 +85,11 @@ _COLOR = 4     # the signs of one more color in a group
 _SECOND = 0.3  # one more color in a part
 _AREA = 3      # and how much worse an error looks when it covers an area than when it changes from pixel to pixel
 _MARKS_MIDDLE = -5.9   # px from the baseline up to the middle of the pixel that the marks of PIXEL_FILLS fill
-_SOLID_MIDDLE = 34.1   # and the ones of PIXEL_SOLID
+_SOLID_MIDDLE = 28.3   # and the ones of PIXEL_SOLID that go over the letters
+_SOLID_STOPS = 3, 8    # px from the left edge of a solid pixel to where the pen leaves its marks
 _SMALL_FONT = 240     # a text at least this wide, in px, blanks included, is always in the small font of a Small sign
-_LONGEST = 8000       # characters in a sign, and the lines that don't fit go in another one: the longest texts tried in
-                      # game, of 6600, work, and past that there could be a limit, like 8192
+_LONGEST = 9000       # characters in a sign, and what doesn't fit goes in another one: in the game, a text of 9356 is
+                      # drawn whole, and nothing at all of one of 18195
 _EYE = 2.2            # light is what the eye sees to this power, more or less
 _LUMA = array([[0.299], [0.587], [0.114]], dtype=float32)  # of a color, as Pillow does it
 _BAYER = (array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16
@@ -105,38 +111,52 @@ class PixelPicture:
     @property
     def blocks(self) -> tuple[float, float]:
         """Its size in blocks: (width, height)."""
-        rows, cols = self.fills.shape
-        return cols * PIXEL_BLOCKS[0], rows * PIXEL_BLOCKS[1]
+        (rows, cols), (width, height) = self.fills.shape, SOLID_BLOCKS if self.solid else PIXEL_BLOCKS
+        return cols * width, rows * height
 
     def layers(self, offset: tuple[float, float] | None = None) -> list[tuple]:
-        """The Small signs that draw it: [(text, color, (blocks right, blocks up))], up to 6 per color, or more if their
-        texts are very long. The last item is how far each one goes from where the picture is wanted, the center of a
-        Small sign: they stand together on its left. offset: how far the center of the picture is from that of the
-        signs, (blocks right, blocks up), to put them somewhere else; then they only move up or down."""
+        """The Small signs that draw it: [(text, color, (blocks right, blocks up))], up to 3 per color, or 6 if its
+        pixels have fills, and more if their texts are very long. The last item is how far each one goes from where the
+        picture is wanted, the center of a Small sign: they stand together on its left. offset: how far the center of
+        the picture is from that of the signs, (blocks right, blocks up), to put them somewhere else; then they only
+        move up or down."""
         if offset is None:
             left = math.ceil(self.blocks[0] / 2 + 1.7)  # they are 3 blocks wide, and end just before the picture
             return [(text, color, (right - left, up)) for text, color, (right, up) in self.layers((left, 0))]
-        (rows, cols), (width, height), px = self.fills.shape, PIXEL_PX, PX_BLOCKS["small"]
-        marks = [PIXEL_SOLID if self.solid else marks for _, marks in PIXEL_FILLS]
-        middle, lines = _SOLID_MIDDLE if self.solid else _MARKS_MIDDLE, math.ceil(rows / 6)
-        # From the center of the signs to the middle of the first column, in px, and how much to raise the text with
-        # rows 0, 6, 12... so that they are in place, in sixths of a line (each one of the others goes one lower)
-        first = round(offset[0] / px - (cols - 1) / 2 * width)
+        (rows, cols), (width, height) = self.fills.shape, SOLID_PX if self.solid else PIXEL_PX
+        px, lines = PX_BLOCKS["small"], math.ceil(rows / 6)
+        middle, signs = (_SOLID_MIDDLE, 3) if self.solid else (_MARKS_MIDDLE, 6)
+        stop, last = _SOLID_STOPS if self.solid else (width / 2, width / 2)
+        # From the center of the signs to the first stop of the pen in the first column, in px, and how much to raise
+        # the text with rows 0, 6, 12... so that they are in place, in sixths of a line (each one of the others goes one
+        # lower)
+        first = round(offset[0] / px - cols / 2 * width + stop)
         if first < 20 + width:  # blanks can't be narrower and exact
             raise ValueError("the picture has to be on the right of its signs: a bigger offset is needed")
         raise_first = round((offset[1] / px + _LINE_MIDDLE - middle) / height + (rows - 1) / 2 - 3 * (lines - 1))
-        start = _blanks(first - width)  # every line starts the same, up to a pixel before the first one
+        start = _blanks(first - width + last - stop)  # every line starts the same, up to a pixel before the first one
+        if self.solid:
+            marks = [_columns(1, True).join(over * upper + under * lower for over, under in zip(*PIXEL_SOLID))
+                     for lower in (0, 1) for upper in (0, 1)]
+        else:
+            marks = [marks for _, marks in PIXEL_FILLS]
+        # A whole line can be too long for a sign in a very wide picture: then each one draws some of its columns
+        wide = max(1, (_LONGEST - cols) // (1 + max(map(len, marks))))
         made = []
-        for k, color in enumerate(self.colors):
-            mine = self.fills if self.owner is None else where(self.owner == k, self.fills, 0)
-            for phase in range(min(6, rows)):
+        for k, left in product(range(len(self.colors)), range(0, cols, wide)):
+            color, mine = self.colors[k], self.fills if self.owner is None else where(self.owner == k, self.fills, 0)
+            if wide < cols:
+                mine = where((arange(cols) >= left) & (arange(cols) < left + wide), mine, 0)
+            if self.solid:  # a line of text draws a row and the one 3 lower: 1, 2 or 3 if it is one, the other or both
+                mine = (mine > 0) + 2 * (pad(mine, ((0, 3), (0, 0)))[3:] > 0)
+            for phase in range(min(signs, rows)):
                 text, ends = [""] * lines, [0] * lines
                 for n, row in enumerate(mine[phase::6]):
                     at = -1
                     for x in flatnonzero(row).tolist():
-                        text[n] += (start if at < 0 else "") + _columns(x - at) + marks[row[x]]
+                        text[n] += (start if at < 0 else "") + _columns(x - at, self.solid) + marks[row[x]]
                         at = x
-                    ends[n] = first + at * width if at >= 0 else 0
+                    ends[n] = first + at * width + last - stop if at >= 0 else 0
                 while any(text):
                     # The lines that fit in a sign, and the rest in another one
                     sizes = accumulate(map(len, text))
@@ -150,8 +170,11 @@ class PixelPicture:
         return made
 
 
-def _columns(count):
-    """Blank text `count` pixels wide."""
+def _columns(count, solid):
+    """Blank text from a pixel to the one that is `count` columns to its right. If they are solid, from the last stop of
+    the pen in it to the first one in the other."""
+    if solid:
+        return "\u2009" * (count - 1) + "\u200a"
     return "\u2003" * (count // 4) + ("", "\u2005", "\u2002", "\u2002\u2005")[count % 4]
 
 
@@ -368,7 +391,7 @@ def _colored(values, colors, price, solid=False):
     return where(off.min(0) < blank, kinds[off.argmin(0)], -1)
 
 
-def _pixel_pictures(images, colors, gamma, black, dither, invert, solid=None, steady=0.0):
+def _pixel_pictures(images, colors, gamma, black, dither, invert, solid, steady=0.0):
     """A PixelPicture for each picture, already at its size in pixels, in the order they show. All of them share their
     colors."""
     def read(mode):
@@ -379,8 +402,6 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, solid=None, st
         values **= gamma / _EYE
         return values.reshape(*values.shape[:3], -1)
 
-    if solid is None:
-        solid = isinstance(colors, int)
     if solid and colors is None:
         images, colors = [image.convert("L").convert("RGB") for image in images], _SOLID_GRAYS
     black, top, values = black ** (gamma / _EYE), 1, None
@@ -421,6 +442,12 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, solid=None, st
             for picture, colored in zip(_join(fills, shape), _join(owner, shape))]
 
 
+def _aspect(solid):
+    """How tall a pixel is next to its width."""
+    width, height = SOLID_PX if solid else PIXEL_PX
+    return height / width
+
+
 def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, gamma: float = _EYE,
                     black: float = _BLACK, dither: bool = True, invert: bool = False,
                     solid: bool | None = None) -> PixelPicture:
@@ -440,7 +467,9 @@ def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, g
     dither: mix two fills for the tones in between. Without it, pixels take the nearest one: flat areas are even, but
         gradients have steps, and what is too dark for the lightest fill is black. Solid pixels never mix.
     invert: for dark drawings on a light background."""
-    return _pixel_pictures([_small(image, cols, rows, _ASPECT, invert)], colors, gamma, black, dither, invert, solid)[0]
+    solid = isinstance(colors, int) if solid is None else solid
+    small = _small(image, cols, rows, _aspect(solid), invert)
+    return _pixel_pictures([small], colors, gamma, black, dither, invert, solid)[0]
 
 
 def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_ticks: int | None = None,
@@ -456,6 +485,8 @@ def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_tic
         share a part, as it is on average, if both are less than this away from it, more or less, and the longer it
         lasts, the closer they have to be. More of it makes a smaller blueprint: what barely moves stays still, and each
         part has fewer colors. With 0, only what doesn't change at all is shared."""
-    small, picks, frame_ticks = _sampled(source, cols, rows, _ASPECT, frame_ticks, start, duration, max_frames, invert)
+    solid = isinstance(colors, int) if solid is None else solid
+    small, picks, frame_ticks = _sampled(source, cols, rows, _aspect(solid), frame_ticks, start, duration, max_frames,
+                                         invert)
     made = dict(zip(small, _pixel_pictures(list(small.values()), colors, gamma, black, dither, invert, solid, steady)))
     return [made[i] for i in picks], frame_ticks

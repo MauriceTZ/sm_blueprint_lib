@@ -99,8 +99,9 @@ def check_site(site):
     parameters = set(signature(library.sign_video).parameters)
     own = {"palette", "brightness", "limit"}  # the ones that the page turns into others
     check(fields["video"] - own <= parameters and own <= fields["video"], "each field of the video page is a parameter of sign_video()")
-    sizes = [float(size) for size in re.search(r"PIXEL_BLOCKS = \[(.+?), (.+?)\]", code["video/page.js"]).groups()]
-    check(all(abs(size - real) < 0.0001 for size, real in zip(sizes, library.PIXEL_BLOCKS)), f"the video page knows the size of a pixel: {sizes}")
+    for name in ("PIXEL_BLOCKS", "SOLID_BLOCKS"):
+        sizes = [float(size) for size in re.search(name + r" = \[(.+?), (.+?)\]", code["video/page.js"]).groups()]
+        check(all(abs(size - real) < 0.0001 for size, real in zip(sizes, getattr(library, name))), f"the video page knows the size of a pixel, {name}: {sizes}")
     # In new interpreters without anything else: importing them here could use what the library already imported
     zipfile.ZipFile(site / "python.zip").extractall(site / "python")
     for name, needed in (("midi", "mido"), ("video", "PIL")):

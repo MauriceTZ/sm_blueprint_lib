@@ -21,7 +21,9 @@ from test_sign_animation import check, check_shown, failures, timelines
 from test_sign_character_screen import cells_of, mounted
 
 FILL_OF = {marks: fill for fill, (_, marks) in enumerate(PIXEL_FILLS)}
-WIDTH, HEIGHT = PIXEL_BLOCKS
+# The marks at the two stops of the pen in a solid pixel, and how far over the middle of its line the pixels are, in px:
+# one over the letters, one under them, or both
+SOLID_OF = {PIXEL_SOLID[0]: [22.3], PIXEL_SOLID[1]: [-11.2], tuple(map(str.__add__, *PIXEL_SOLID)): [22.3, -11.2]}
 
 
 def image(values, mode="L"):
@@ -32,43 +34,50 @@ def image(values, mode="L"):
 def read(text, up=0):
     """What a sign with a text of blanks and marks draws in the game: {(x, y) of a pixel's middle, in blocks from the
     center of the sign as it would be if it weren't moved up: its fill, or "solid"}. Every line starts at the center of
-    the sign, the lines are centered on it, and the middle of a pixel is 11.9 px under that of its line, or 28.1 over it
-    if it is solid."""
+    the sign, and the lines are centered on it. A pixel with a fill has its marks in its middle, 11.9 px under that of
+    its line. In a solid one the pen stops twice, 3 and 8 px from its left edge."""
     lines, drawn, px = text.split("\n"), {}, PX_BLOCKS["small"]
     for k, line in enumerate(lines):
-        pen, marks = 0, ""
-        for char in line + "\u2003":
-            if char not in _BLANK_PX:
-                marks += char
+        pen, stops, middle = 0, {}, ((len(lines) - 1) / 2 - k) * LINE_PX
+        for char in line:
+            if char in _BLANK_PX:
+                pen += _BLANK_PX[char]
+            else:
+                stops[pen] = stops.get(pen, "") + char
+        stops = list(stops.items())
+        while stops:
+            pen, marks = stops.pop(0)
+            if marks in FILL_OF:
+                drawn[pen * px, up + (middle - 11.9) * px] = FILL_OF[marks]
                 continue
-            if marks:
-                solid = marks == PIXEL_SOLID
-                drawn[pen * px, up + (((len(lines) - 1) / 2 - k) * LINE_PX + (28.1 if solid else -11.9)) * px] = "solid" if solid else FILL_OF.get(marks)
-                marks = ""
-            pen += _BLANK_PX[char]
+            last, others = stops.pop(0) if stops else (0, "")
+            for height in SOLID_OF.get((marks, others), [0]):
+                drawn[(pen + 2) * px, up + (middle + height) * px] = "solid" if height and last == pen + 5 else None
     return drawn
 
 
 def check_picture(picture, layers, center, label):
     """The signs draw every pixel once, with its fill and its color, in an even grid around `center`, in blocks."""
-    rows, cols = picture.fills.shape
-    seen, off = zeros((rows, cols), dtype=int), []
-    for text, color, (right, up) in layers:
-        for (x, y), fill in read(text, up).items():
-            col, row = (x + right - center[0]) / WIDTH + (cols - 1) / 2, (rows - 1) / 2 - (y - center[1]) / HEIGHT
-            c, r = round(col), round(row)
-            off.append(((col - c) * WIDTH, (row - r) * HEIGHT))
+    (rows, cols), (width, height) = picture.fills.shape, SOLID_BLOCKS if picture.solid else PIXEL_BLOCKS
+    seen, wanted = zeros((rows, cols), dtype=int), picture.fills > 0
+    pixels = [((x + right - center[0]) / width + (cols - 1) / 2, (rows - 1) / 2 - (y - center[1]) / height, fill, color)
+              for text, color, (right, up) in layers for (x, y), fill in read(text, up).items()]
+    if pixels and wanted.any():
+        # How far the picture is from its place, by its first row and its first column: a text moves by whole pixels
+        aside, below = (min(pixel[axis] for pixel in pixels) - flatnonzero(wanted.any(axis))[0] for axis in (0, 1))
+        check(abs(aside) * width < 0.005 and abs(below) * height < 0.052, f"{label}: {aside:.3f}, {below:.3f} pixels off")
+        uneven = [max(abs(value - round(value)) for value in values)
+                  for values in zip(*((col - aside, row - below) for col, row, *_ in pixels))]
+        check(uneven[0] < 1e-5 and uneven[1] < 0.02, f"{label}: an uneven grid, {uneven} pixels")
+        for col, row, fill, color in pixels:
+            c, r = round(col - aside), round(row - below)
             if not (0 <= r < rows and 0 <= c < cols):
                 check(False, f"{label}: a pixel at row {row:.2f}, column {col:.2f}")
                 return
             seen[r, c] += 1
             owner = 0 if picture.owner is None else picture.owner[r, c]
             check((fill, color) == ("solid" if picture.solid else picture.fills[r, c], picture.colors[owner]), f"{label}: row {r}, column {c}: {fill} {color}")
-    check((seen == (picture.fills > 0)).all(), f"{label}: {int((seen != (picture.fills > 0)).sum())} pixels missing or drawn twice")
-    if off:
-        (x0, y0), (x1, y1) = map(min, zip(*off)), map(max, zip(*off))
-        check(x1 - x0 < 1e-6 and y1 - y0 < 0.002, f"{label}: an uneven grid, {x1 - x0:.4f} x {y1 - y0:.4f} blocks")
-        check(max(abs(x0), abs(x1)) < 0.005 and max(abs(y0), abs(y1)) < 0.052, f"{label}: {x0:.3f}, {y0:.3f} blocks off")
+    check((seen == wanted).all(), f"{label}: {int((seen != wanted).sum())} pixels missing or drawn twice")
 
 
 def random_picture(rows, cols, colors, blank, rng, solid=False):
@@ -82,32 +91,37 @@ def test_fills():
     check(looks == sorted(set(looks)) and looks[0] == 0 and looks[-1] == 1, f"fills from blank to the fullest: {looks}")
     check(PIXEL_FILLS[0][1] == "" and all(1 <= len(marks) <= 4 for _, marks in PIXEL_FILLS[1:]), "from 1 to 4 marks")
     import unicodedata
-    marks = set("".join(marks for _, marks in PIXEL_FILLS) + PIXEL_SOLID)
+    over, under = map("".join, PIXEL_SOLID)
+    marks = set("".join(marks for _, marks in PIXEL_FILLS) + over + under)
     check(all(unicodedata.combining(mark) for mark in marks), "only combining marks, which take no width")
-    check({unicodedata.combining(mark) for mark in PIXEL_SOLID} == {230}, "a solid pixel is made of marks that go over the letter")
-    check(len(FILL_OF) == len(PIXEL_FILLS), "no two fills alike")
-    check(abs(WIDTH - 0.1075) < 1e-4 and abs(HEIGHT - 0.1) < 1e-3, f"pixels of {WIDTH:.4f} x {HEIGHT:.4f} blocks")
+    kinds = [{unicodedata.combining(mark) for mark in marks} for marks in (over, under)]
+    check(kinds[0] == {230} and kinds[1] <= {202, 220}, f"a solid pixel is made of marks that go over the letter, or under it: {kinds}")
+    check(len(FILL_OF) == len(PIXEL_FILLS) and len(SOLID_OF) == 3, "no two fills alike")
+    for (width, height), wide in ((PIXEL_BLOCKS, 0.1075), (SOLID_BLOCKS, 0.0896)):
+        check(abs(width - wide) < 1e-4 and abs(height - 0.1) < 1e-3, f"pixels of {width:.4f} x {height:.4f} blocks")
 
 
 def test_place():
     rng = random.Random(1)
-    for rows, cols in ((1, 1), (1, 70), (5, 3), (6, 16), (7, 20), (37, 50), (84, 104)):
+    for rows, cols in ((1, 1), (1, 70), (4, 9), (5, 3), (6, 16), (7, 20), (37, 50), (84, 104)):
         for colors, solid in ((["FFFFFF"], False), (["FFFFFF", "606060", "FF0000"], False), (["FFFFFF"], True), (["FFFFFF", "606060", "FF0000"], True)):
+            width = (SOLID_BLOCKS if solid else PIXEL_BLOCKS)[0]
             for blank in (0.0, 0.5, 0.97):
                 picture = random_picture(rows, cols, colors, blank, rng, solid)
                 label = f"{cols}x{rows}, {len(colors)} colors, {blank:.0%} blank{', solid' * solid}"
                 layers = picture.layers()
-                check(len(layers) <= 6 * len(colors) * (1 + solid), f"{label}: {len(layers)} signs")  # the largest one is too long for 6
+                fit = sum(len(text) for text, *_ in layers) < _LONGEST
+                check(len(layers) <= (3 if solid else 6) * len(colors) * (1 if fit else 3), f"{label}: {len(layers)} signs")
                 check_picture(picture, layers, (0, 0), label)
                 # They stand together on the left: 3 blocks wide, they end before the picture starts
                 check(len({right for *_, (right, _) in layers}) <= 1 and all(up in (-1, 0, 1) for *_, (_, up) in layers), f"{label}: signs in {layers}")
-                check(all(-1.15 < right + 1.5 + cols * WIDTH / 2 < 0 for *_, (right, _) in layers), f"{label}: signs {layers[:1]} from the picture")
+                check(all(-1.15 < right + 1.5 + cols * width / 2 < 0 for *_, (right, _) in layers), f"{label}: signs {layers[:1]} from the picture")
                 for text, *_ in layers:
                     widths = [sum(_BLANK_PX.get(char, 0) for char in line) for line in text.split("\n")]
                     check(max(widths) >= 235, f"{label}: a text {max(widths)} px wide, which could be in the normal font")
-                    check(not set(text) - set(_BLANK_PX) - set("\n") - set(PIXEL_SOLID if solid else "".join(FILL_OF)), f"{label}: other characters")
+                    check(not set(text) - set(_BLANK_PX) - set("\n") - set("".join(map("".join, SOLID_OF if solid else FILL_OF))), f"{label}: other characters")
                 # And with the signs in other places
-                for offset in ((cols * WIDTH / 2 + 2, 0), (cols * WIDTH / 2 + 7.5, 3.5), (cols * WIDTH / 2 + 1.7, -2.25)):
+                for offset in ((cols * width / 2 + 2, 0), (cols * width / 2 + 7.5, 3.5), (cols * width / 2 + 1.7, -2.25)):
                     check_picture(picture, picture.layers(offset), offset, f"{label}, {offset}")
     blank = PixelPicture(zeros((9, 9), dtype=int), ["FFFFFF"])
     check(blank.layers() == [], "a blank picture takes no signs")
@@ -119,13 +133,15 @@ def test_place():
 
 
 def test_long():
-    """A text that is too long goes in several signs, cut between two lines."""
+    """A text that is too long goes in several signs, cut between two lines, or also between columns if one is enough to
+    fill a sign. The game draws nothing of a text with a few more characters than these."""
     rng = random.Random(9)
-    for rows, cols, blank, signs in ((120, 300, 0.1, 18), (30, 1000, 0.1, 18), (12, 4000, 0.1, 12), (13, 4000, 0.1, 13), (200, 60, 0.99, 6)):
-        picture, label = random_picture(rows, cols, ["FFFFFF"], blank, rng), f"{cols}x{rows}"
+    for rows, cols, blank, solid, signs in ((120, 300, 0.1, False, 18), (30, 1000, 0.1, False, 18), (12, 4000, 0.1, False, 24), (200, 60, 0.99, False, 6),
+                                            (90, 160, 0, True, 12), (90, 160, 0.9, True, 3), (7, 1500, 0, True, 12)):
+        picture, label = random_picture(rows, cols, ["FFFFFF"], blank, rng, solid), f"{cols}x{rows}{', solid' * solid}"
         layers = picture.layers()
         check(len(layers) == signs, f"{label}: {len(layers)} signs")
-        check(all(len(text) <= _LONGEST + rows or "\n" not in text.strip("\n") for text, *_ in layers), f"{label}: {[len(text) for text, *_ in layers]} characters")
+        check(max(len(text) for text, *_ in layers) <= 9356, f"{label}: {[len(text) for text, *_ in layers]} characters")
         check_picture(picture, layers, (0, 0), label)
     # In a narrow picture, each one of them still has to be in the small font
     sign_pixels._LONGEST = 60
@@ -477,8 +493,9 @@ def test_steady():
 
 def test_tv():
     rng = random.Random(3)
-    for rows, cols in ((36, 64), (5, 3), (30, 17), (70, 104)):
-        frames = [random_picture(rows, cols, ["FFFFFF", "606060"], 0.4, rng) for _ in range(3)]
+    for rows, cols, solid in ((36, 64, False), (5, 3, False), (5, 3, True), (30, 17, True), (70, 104, False), (41, 90, True)):
+        (width, height), classes = (SOLID_BLOCKS, 3) if solid else (PIXEL_BLOCKS, 6)
+        frames = [random_picture(rows, cols, ["FFFFFF", "606060"], 0.4, rng, solid) for _ in range(3)]
         for options in ({}, {"doglitchweld": False}, {"switch": False}):
             label, bp, pos = f"{cols}x{rows} {options}", Blueprint(), Pos(3, 5, 20)
             tv = sign_video(bp, [frames[0], frames[1], frames[0], frames[2]], pos=pos, frame_ticks=3, **options)
@@ -488,14 +505,14 @@ def test_tv():
             # The picture is over the screen, with a margin and nothing in front, right on its surface
             signs = list({builtins.id(s): s for frame in tv.frames for s in frame}.values())
             spot = signs[0].pos
-            check(len(signs) == 3 * 12 or rows < 6 and len(signs) <= 3 * 2 * rows, f"{label}: {len(signs)} signs")
+            check(len(signs) == 3 * 2 * classes or rows < 6 and len(signs) <= 3 * 2 * rows, f"{label}: {len(signs)} signs")
             check({s.pos.y for s in signs} == {screen.pos.y + 1}, f"{label}: the text isn't on the surface of the screen")
             middle = screen.pos.x + screen.bounds.x / 2, screen.pos.z + screen.bounds.z / 2
             check(abs(middle[0] - pos.x - 1.5) <= 0.5 and abs(middle[1] - pos.z - 1) <= 0.5, f"{label}: the screen is off its place, at {middle}")
             for frame, made in zip((frames[0], frames[1], frames[0], frames[2]), tv.frames):
                 layers = [(s.text, s.color, (s.pos.x + 1.5, s.pos.z + 1)) for s in made]
                 check_picture(frame, layers, middle, label)
-            margin = screen.bounds.x - cols * WIDTH, screen.bounds.z - rows * HEIGHT
+            margin = screen.bounds.x - cols * width, screen.bounds.z - rows * height
             check(0.3 <= margin[0] < 1.31 and (0.3 <= margin[1] < 1.31 or screen.bounds.z == 2), f"{label}: margins {margin}")
             # The signs and the logic are inside the left side of the bezel, with a block of it in front
             hidden = signs + ([part for part in tv.logic if part is not tv.enable] if weld else [])

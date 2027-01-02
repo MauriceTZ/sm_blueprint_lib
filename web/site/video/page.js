@@ -1,9 +1,10 @@
 // The page that turns videos, GIFs and pictures into TVs of Digital Signs.
 import { $, converter, count, kilobytes, number, readFields, sampleFile, time } from "../shared.js?v={version}";
 
-// As in sign_pixels.py and sign_video.py
+// As in sign_pixels.py and sign_video.py, in blocks: a pixel, one that is solid, and the black around the picture
 const PIXEL_BLOCKS = [.1075, .1000347];
-const MARGIN = .3;  // blocks of black around the picture
+const SOLID_BLOCKS = [.0895833, .1000347];
+const MARGIN = .3;
 
 const once = (target, event) => new Promise(resolve => target.addEventListener(event, resolve, { once: true }));
 const video = $("video");
@@ -55,7 +56,7 @@ function show(clip) {
 
 /** Gets the TV ready to play its pictures, as they look in the game. */
 function makeTV(clip, { look, order, ticks }) {
-  const { cols } = readFields(), rows = rowsOf(clip, cols);
+  const { cols, rows } = sizeOf(clip);
   const canvas = $("tv"), context = canvas.getContext("2d");
   canvas.width = cols;
   canvas.height = rows;
@@ -84,8 +85,11 @@ function makeTV(clip, { look, order, ticks }) {
 
 // --- Reading the file ---
 
-/** The rows that keep the proportions, with pixels that aren't quite square. */
-const rowsOf = ({ width, height }, cols) => Math.max(1, Math.round(cols * height / width * PIXEL_BLOCKS[0] / PIXEL_BLOCKS[1]));
+/** The size of the picture in pixels, and the one of a pixel in blocks: they aren't quite square. */
+function sizeOf({ width, height }) {
+  const { cols, solid } = readFields(), pixel = solid ? SOLID_BLOCKS : PIXEL_BLOCKS;
+  return { cols, rows: Math.max(1, Math.round(cols * height / width * pixel[0] / pixel[1])), pixel };
+}
 
 let failed;  // settles if the video that is open can't go on, because its file is damaged
 
@@ -176,10 +180,10 @@ async function readFrames(clip, { start, duration, frame_ticks }, width, height,
 /** The options of sign_video(). */
 function readOptions(clip) {
   const { palette, brightness, limit, ...options } = readFields();
-  const { cols, colors, black, start, duration, frame_ticks } = options;
+  const { colors, black, start, duration, frame_ticks } = options;
   return {
     ...options,
-    rows: rowsOf(clip, cols),
+    rows: sizeOf(clip).rows,
     colors: { color: colors, gray: null, white: ["FFFFFF"] }[palette],
     gamma: 2.2 * 2 ** (-brightness / 10),
     black: black / 100,
@@ -199,12 +203,11 @@ const changed = converter({
   show,
 
   summary(clip) {
-    const { cols } = readFields();
+    const { cols, rows, pixel } = sizeOf(clip);
     if (!cols) return "Choose a width";
-    const size = [cols, rowsOf(clip, cols)];
-    const [wide, tall] = size.map((pixels, k) => Math.max(2, Math.ceil(pixels * PIXEL_BLOCKS[k] + MARGIN)));
+    const [wide, tall] = [cols, rows].map((pixels, k) => Math.max(2, Math.ceil(pixels * pixel[k] + MARGIN)));
     $("blocks").textContent = `A TV of ${wide + 4} × ${tall + 2} blocks`;
-    return `${size.join(" x ")} pixels`;
+    return `${cols} x ${rows} pixels`;
   },
 
   async convert(clip, ask, now) {
