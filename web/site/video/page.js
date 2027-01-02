@@ -194,7 +194,7 @@ function readOptions(clip) {
   };
 }
 
-const PIXELS = 20e6;  // of all the frames. They take 2 GB of memory, and the game would hardly place more
+const PIXELS = 8e6;  // of all the frames. They take 2 GB of memory, and the game would hardly place more
 
 const changed = converter({
   module: "video",
