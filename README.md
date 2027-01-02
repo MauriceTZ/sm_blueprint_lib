@@ -170,7 +170,7 @@ With `pos=None` the TV stands on the ground. The text shows right on the surface
 |---|---|---|
 | a number | up to 3 each, or 6 with fills | color, picked from the video. Solid pixels have up to that many in each group of frames that share signs, and fills, in the whole video |
 | `None` (default) | 12 | grays, with white text and a dark gray for the shadows (`sm.GRAYS`) |
-| `["FFFFFF"]` | 6 | grays with white text only: worse shadows, but 60% of the text |
+| `["FFFFFF"]` | 6 | grays with white text only: fewer signs, but the shadows are worse |
 | a list | up to 3 each, or 6 with fills | the given ones |
 
 What is dark can be drawn in two ways, and `solid` chooses one:
@@ -181,14 +181,15 @@ A lower `gamma` than 2.2 makes a dark video lighter.
 
 How large a video can be depends on its text and on its signs. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
 
-The signs slow the game down. Each one runs its script in every step of the game's logic, 40 per second, even while it is off or out of sight, and nothing in a blueprint avoids that, so what counts is how many there are. This is what TVs of 96x64 pixels left on a PC where the game draws 165 frames per second without them:
+The signs slow the game down. Each one runs its script in every step of the game's logic, 40 per second, even while it is off or out of sight, and nothing in a blueprint avoids that, so what counts is how many there are. This is what TVs 96 pixels wide left on a PC where the game draws 165 frames per second without them:
 
 | signs | frames per second |
 |---|---|
+| 1997 | 98 |
 | 2462 | 85 |
 | 4957 | 28 (40 while it is off) |
 
-`sm.SMOOTH_SIGNS`, 2000, is a good limit: by those numbers, they leave about 100 there. With many more, the picture also stutters, as each step takes longer than a frame.
+`sm.SMOOTH_SIGNS`, 2000, is a good limit. With many more, the picture also stutters, as each step takes longer than a frame.
 
 So `sign_video` uses as few signs as it can. What barely changes in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them; each pixel chooses its frames on its own, so what moves doesn't bring along what is around it. And each group of frames only has the signs that make it better by more than a price, `steady` (0-1, 0.03 by default), with its own colors. More of it makes a smaller blueprint with fewer signs, but there are fewer colors and what barely moves stays still. `fit_steady` looks for the least `steady` with which a video stays under both limits:
 ```python
@@ -204,9 +205,9 @@ For a video of 5 s, 70 frames in which nearly everything moves, it was:
 |---|---|---|---|---|
 | 96x87 | 32 | 0.030 | 1881 | 324 |
 | 140x126 | 32 | 0.044 | 1789 | 481 |
-| 200x180 | 32 | 0.105 | 1110 | 488 |
-| 200x216 | 2 grays, with fills | 0.074 | 520 | 507 |
-| 300x270 | 32 | 0.206 | 894 | 508 |
+| 200x180 | 32 | 0.105 | 1111 | 488 |
+| 200x216 | 2 grays, with fills | 0.074 | 520 | 508 |
+| 300x270 | 32 | 0.206 | 896 | 508 |
 
 From 0.1 on it gets rough, with loose pixels of other colors, and 0.25 is the most that it tries. 64 colors take about the same as 32, as each group of frames only keeps the ones that it needs. If a video still looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`, or give it more signs.
 

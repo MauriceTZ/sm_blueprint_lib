@@ -137,7 +137,7 @@ def test_long():
     """A text that is too long goes in several signs, cut between two lines, or also between columns if one is enough to
     fill a sign. The game draws nothing of a text with a few more characters than these."""
     rng = random.Random(9)
-    for rows, cols, blank, solid, signs in ((120, 300, 0.1, False, 18), (30, 1000, 0.1, False, 18), (12, 4000, 0.1, False, 24), (200, 60, 0.99, False, 6),
+    for rows, cols, blank, solid, signs in ((120, 300, 0.1, False, 18), (30, 1000, 0.1, False, 18), (12, 4000, 0.1, False, 30), (200, 60, 0.99, False, 6), (4300, 20, 0.1, False, 42),
                                             (90, 160, 0, True, 12), (90, 160, 0.9, True, 3), (7, 1500, 0, True, 12)):
         picture, label = random_picture(rows, cols, ["FFFFFF"], blank, rng, solid), f"{cols}x{rows}{', solid' * solid}"
         layers = picture.layers()
@@ -251,6 +251,19 @@ def test_colors():
     check(one.owner is None and 0 < one.fills[0, 0] < one.fills[0, 20], "one color: a gray picture in it")
     check(image_to_pixels(stripes, 40, 8, colors=["FF0000", "ff0000"]).colors == ["FF0000"], "the same color twice")
     check(image_to_pixels(image(zeros((8, 8))), 8, colors=4).layers() == [], "a black picture")
+    # In a picture of one dark hue, how bright a pixel is doesn't depend on the light of its hue
+    ramp = array([range(0, 256, 5)] * 8)[..., None] / 255
+    for hue in ((255, 255, 255), (0, 0, 255), (40, 60, 240), (255, 0, 0)):
+        for solid in (True, False):
+            dark = image_to_pixels(image((ramp * array(hue)).round(), "RGB"), 52, 8, colors=32, solid=solid, dither=False)
+            lit, bright = (dark.fills[0] > 0).tolist(), look(dark)[0].max(1) * 255 / max(hue)
+            check(lit[:5] == [False] * 5 and all(lit[9:]) and abs(bright[9:] - ramp[0, 9:, 0]).max() < 0.13, f"a gradient to {hue}, solid {solid}: from {lit.index(True)} on, {abs(bright[9:] - ramp[0, 9:, 0]).max():.3f} off")
+    # With black=0 only what has no light is blank, and it doesn't count to pick the colors
+    dots = zeros((20, 30, 3))
+    dots[2:5, 2:5], dots[9:12, 20:23] = [255, 0, 0], [0, 255, 0]
+    for solid in (True, False):
+        picture = image_to_pixels(image(dots, "RGB"), 30, 20, colors=8, solid=solid, black=0)
+        check({*picture.colors} == {"FF0000", "00FF00"} and (picture.fills > 0).sum() == 18, f"two dots with black=0, solid {solid}: {picture.colors}")
     check_solid(stripes, photo)
 
 
@@ -631,7 +644,12 @@ def test_fitted():
                 check(steady == 0.25, f"{label}: it stops at {steady}")
     # Nothing counts the signs without a limit for them, and a given steady is left as it is
     check(fitted(nothing, lambda steady: 9000)[2] == 0.03, "signs without a limit")
-    check(fitted(lambda steady: 9 * MAX_PACKET, lambda steady: 9000, 0.07, signs=SMOOTH_SIGNS)[:3] == (9 * MAX_PACKET, 9000, 0.07), "a given one is left as it is")
+    for given in (0.07, 0):
+        check(fitted(lambda steady: 9 * MAX_PACKET, lambda steady: 9000, given, signs=SMOOTH_SIGNS)[:3] == (9 * MAX_PACKET, 9000, given), f"{given}, a given one, is left as it is")
+    # Numbers that hardly fall until they do: it gets there in a few tries too, or to the end
+    for over, edge in ((1.001, 0.06), (1.02, 0.11), (1.01, 0.2), (1.1, 0.247), (1.001, 1)):
+        got = fitted(nothing, lambda steady: 2000 * (over if steady < edge else 0.9), signs=SMOOTH_SIGNS)
+        check(edge <= got[2] < 1.8 * edge if edge < 1 else got[2] == 0.25, f"{over} times the signs up to {edge}: {got}")
     half = fitted(fall(MAX_PACKET, 0.7), limit=MAX_PACKET // 2)[0]
     check(0.4 * MAX_PACKET < half <= MAX_PACKET // 2, f"with half the limit it takes {half / MAX_PACKET:.2f} of the packet")
     # With both, the one that asks for more rules: here the packet, here the signs, and here first one and then the other

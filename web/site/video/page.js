@@ -306,9 +306,13 @@ video.ontimeupdate = () => {
   const { start, duration } = readFields();
   if (!video.paused && (video.currentTime < start - .1 || video.currentTime > start + duration)) video.currentTime = start;
 };
-// Options that only make sense with others
-$("options").addEventListener("change", () => {
+
+/** Shows the options that make sense with the others. */
+function showOptions() {
   const { palette, solid } = readFields();
   $("many").hidden = palette !== "color";
+  $("options").elements.colors.disabled = palette !== "color";  // or a wrong number there would stop the conversion
   $("mix").hidden = solid;
-});
+}
+$("options").addEventListener("change", showOptions);
+addEventListener("pageshow", showOptions);  // the browser can fill them in again when one comes back to the page

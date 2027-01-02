@@ -13,10 +13,10 @@ How large a video can be depends on two limits:
 - The game sends a blueprint in one packet to place it, and doesn't place it if that takes more than 512 KB. The lift
   stays empty, and only the console of the game started with -dev says why: "Sending packet is too large".
 - All the signs slow the game down, even the ones that are off. On a PC where the game draws 165 frames per second
-  without them, 2462 signs leave 85 and 4957 leave 28. So a video gets up to 2000, or what --signs says.
+  without them, 1997 signs leave 98 and 4957 leave 28. So a video gets up to 2000, or what --signs says.
 This looks for the least --steady with which yours stays under both: more of it leaves only the signs that make the
-picture better the most, so there are fewer colors and what barely moves stays still. It prints how many signs it has and
-how much of the packet it takes, the same number as the console.
+picture better the most, so there are fewer colors and what barely moves stays still. It prints how many signs it has
+and how much of the packet it takes, the same number as the console.
 
 Each TV has a Switch under its left side: on plays in a loop, off stops at the end of the loop (wait for it to stop
 before turning it on again). The first time the game loads a blueprint, its gates don't start working all at once:
@@ -85,7 +85,7 @@ def command_line():
                         help="its height (default: the one that keeps its proportions)")
     parser.add_argument("--gray", type=int, choices=[1, 2], default=2,
                         help="colors of the text for gray pictures: 2, white and a dark gray for the shadows, or 1, "
-                             "only white, which takes 60%% of the text (default: %(default)s)")
+                             "only white, with fewer signs and worse shadows (default: %(default)s)")
     parser.add_argument("--colors", type=text_colors, metavar="N",
                         help="a color picture with up to N colors, 64 at most, picked from it, or with these ones: "
                              "FF0000,00FF00,0000FF. If the pixels are solid, each group of frames that share signs "
@@ -110,7 +110,7 @@ def command_line():
                              f"stays still (default: the least that fits, from {_STEADY} on)")
     parser.add_argument("--signs", type=int, default=SMOOTH_SIGNS, metavar="N",
                         help="the most signs that it can have. All of them slow the game down, even the ones that are "
-                             "off: where it draws 165 frames per second, 2462 signs left 85 and 4957 left 28. More of "
+                             "off: where it draws 165 frames per second, 1997 signs left 98 and 4957 left 28. More of "
                              "them make it sharper (default: %(default)s; 0: as many as it takes)")
     parser.add_argument("--no-dither", action="store_false", dest="dither",
                         help="use the nearest fill for each pixel instead of mixing two; better for flat drawings "
@@ -222,7 +222,7 @@ def check_cost(size, tv, args):
         packet_room = min(0.95 * MAX_PACKET / size, 1)
         signs_room = min(0.95 * args.signs / signs, 1) if args.signs else 1
         room, seconds = min(packet_room, signs_room), len(tv.frames) * tv.frame_ticks / 40
-        print("  " + ("Leave out --steady, or try" if args.steady else "Try"), "one of these:",
+        print("  " + ("Try" if args.steady is None else "Leave out --steady, or try"), "one of these:",
               f"--cols {math.floor(args.cols * min(packet_room ** 0.7, signs_room ** 1.1))},",
               f"--seconds {math.floor(10 * seconds * room ** 1.2) / 10} or",
               f"--ticks {math.ceil(40 * seconds / tv.different / room ** 1.6)}")
@@ -317,7 +317,7 @@ def main():
 
         bp, tv, size, signs, steady = fit_steady(build, args.steady, signs=args.signs or None, report=report)
         print(f"{tv.about}, with --steady {steady:.3f}")
-        if not args.steady and steady > 2 * _STEADY and size / MAX_PACKET < signs / (args.signs or math.inf) <= 1:
+        if args.steady is None and steady > 2 * _STEADY and size / MAX_PACKET < signs / (args.signs or math.inf) <= 1:
             print(f"  it needs that much to have up to {args.signs} signs: with more of them (--signs) it is sharper, "
                   f"and the game goes slower")
         blueprints = [("Sign video", bp, tv, size, args.file)]

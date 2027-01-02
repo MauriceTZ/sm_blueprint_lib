@@ -162,7 +162,8 @@ export function converter({ module, reading, open, show, summary, ready = () => 
     showControls();
     say(loaded ? reading : "Loading the converter");
 
-    const answer = await open(file, ask);
+    const answer = await open(file, ask).catch(error => ({
+      problem: "Your browser can't read this. If it's a folder, choose a file inside of it.", log: String(error) }));
     if (mine !== turn) return;
     if (answer.problem) {
       fail(answer, "This file can't be converted");
@@ -183,7 +184,8 @@ export function converter({ module, reading, open, show, summary, ready = () => 
     say(loaded ? "Converting" : "Loading the converter");
     showControls();
     const mine = turn;
-    const answer = await convert(item, ask, { say, stopped: () => mine !== turn });
+    const answer = await convert(item, ask, { say, stopped: () => mine !== turn }).catch(error => ({
+      problem: "The page failed with this file, and it shouldn't.", bug: true, log: error.stack ?? String(error) }));
     if (mine !== turn) return;
     stopClock();
     if (answer.problem) {

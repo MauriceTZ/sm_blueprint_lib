@@ -27,9 +27,9 @@ makes it lighter or darker):
   own signs.
 - Fills: a few colors, and what is darker is a thinner pixel of them. From close, the gaps between those can be seen.
   The lightest fill looks 35% as bright as the fullest one, and between it and black there is nothing. Two ways around
-  it, which go together by default: a dark gray for the shadows (GRAYS), as the fuller the pixels are, the smoother they
-  look, and `dither`: tones in between two fills mix pixels of both (a 4x4 ordered pattern), and the darkest ones, pixels
-  of the lightest fill with blank ones. Grays take much fewer signs this way.
+  it, which go together by default: a dark gray for the shadows (GRAYS), as the fuller the pixels are, the smoother
+  they look, and `dither`: tones in between two fills mix pixels of both (a 4x4 ordered pattern), and the darkest ones,
+  pixels of the lightest fill with blank ones. Grays take half of the signs this way.
 
 Videos. All the signs of a blueprint slow the game down, on or off, and the text of all of them has to fit in the packet
 that places it, 512 KB (see prebuilds/sign_video.py). So a video is drawn with as few signs as it can, and not frame by
@@ -72,8 +72,8 @@ PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u03
                (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
                (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
 # The marks that cover a whole pixel, at each one of the two stops of the pen in it: the ones that go over the letters,
-# and the ones that go under them, for the row 3 pixels lower. Found by a search over the font. Nearly these same ones
-# were tried in game: from very close there are a few dark dots between them, 0.2% of the picture
+# and the ones that go under them, for the row 3 pixels lower. Found by a search over the font, and seen in game: from
+# very close there are some dark dots between them, 0.06% of the picture
 PIXEL_SOLID = ("\u0312\u0314\u0343", "\u0312\u0314\u0343"), ("\u0319\u0327\u1dca", "\u0321\u0329\u1ab9")
 GRAYS = ["FFFFFF", "606060"]  # the colors of the text by default: white, and a dark gray for the shadows
 _SOLID_GRAYS = 8  # and how many grays are picked if the pixels are solid
@@ -150,8 +150,9 @@ class PixelPicture:
                      for lower in (0, 1) for upper in (0, 1)]
         else:
             marks = [marks for _, marks in PIXEL_FILLS]
+        longest = _LONGEST - lines  # the line breaks count too
         # A whole line can be too long for a sign in a very wide picture: then each one draws some of its columns
-        wide = max(1, (_LONGEST - cols) // (1 + max(map(len, marks))))
+        wide = max(1, (longest - cols) // (1 + max(map(len, marks))))
         made = []
         for k, left in product(range(len(self.colors)), range(0, cols, wide)):
             color, mine = self.colors[k], self.fills if self.owner is None else where(self.owner == k, self.fills, 0)
@@ -170,7 +171,7 @@ class PixelPicture:
                 while any(text):
                     # The lines that fit in a sign, and the rest in another one
                     sizes = accumulate(map(len, text))
-                    cut = next((n for n, size in enumerate(sizes) if size > _LONGEST and any(text[:n])), lines)
+                    cut = next((n for n, size in enumerate(sizes) if size > longest and any(text[:n])), lines)
                     here, widest = text[:cut] + [""] * (lines - cut), max(ends[:cut])
                     if widest < _SMALL_FONT:
                         here[ends.index(widest)] += _blanks(_SMALL_FONT - widest)
@@ -457,7 +458,8 @@ def _plan(values, lasts, colors, steady, kinds, solid, free):
         # With the signs that are left, the color that suits each pixel best, now one by one
         group, place = nonzero(here[level])
         color = zeros((len(size), pixels), dtype="int16")
-        choices = ((paints[level][group, k] if free else colors[k], prices[level][group, k] < inf) for k in range(black))
+        choices = ((paints[level][group, k] if free else colors[k], prices[level][group, k] < inf)
+                   for k in range(black))
         color[group, place] = _closest(values[middle[group], place], choices, solid)
         average(level, group, place, group * (black + 1) + color[group, place] % (black + 1))
         picture, place = nonzero(here[level][arange(count) >> level])
@@ -494,7 +496,7 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, solid, steady=
     back = inv(tones)
     if solid and colors is None:
         images, colors = [image.convert("L").convert("RGB") for image in images], _SOLID_GRAYS
-    black, top, values = black ** (gamma / _EYE), 1, None
+    black, top, values = max(black ** (gamma / _EYE), 1e-9), 1, None  # what has no light at all is always blank
     if picked := isinstance(colors, int):
         values = read("RGB")
         colors = [_paint(color) for color in _best_colors(values[values.max(2) >= black] @ tones, colors, solid) @ back]
@@ -505,9 +507,12 @@ def _pixel_pictures(images, colors, gamma, black, dither, invert, solid, steady=
     shown = array([_shown(color) for color in colors], dtype=float32)
     shades, hues = [_shades(color) for color in shown], shown / shown.max(1, keepdims=True)
     if ((hues - hues[0]) ** 2).sum(1).max() < (_SAME_COLOR / 255) ** 2:  # a gray picture, in one color
-        # What is white takes all of a given color, and a picked one draws what is as bright as it is
-        values, shown = (values @ _LUMA, shown @ _LUMA) if picked else (read("L"), shown.max(1, keepdims=True))
-        tones, back = eye(1, dtype=float32), hues[:1] / (hues[:1] @ _LUMA)
+        # What is white takes all of a given color, and a picked one draws what is as bright as it is, both next to the
+        # brightest that its hue can be: a full blue has much less light than a full white
+        light = hues[:1] @ _LUMA
+        values = minimum(values @ _LUMA / light, 1) if picked else read("L")
+        shown = shown @ _LUMA / light if picked else shown.max(1, keepdims=True)
+        tones, back = eye(1, dtype=float32), hues[:1]
     elif values is None:
         values = read("RGB")
     values *= top
@@ -597,8 +602,8 @@ def animation_to_pixels(source, cols: int, rows: int | None = None, *, frame_tic
         can have, and each group has its own.
     steady: the price of a sign, as an error, 0-1: it has to make 160 pixels this much better in a frame, or fewer of
         them for longer. And what changes less than this stays as it is. More of it makes a video with fewer signs and
-        less text, and a rougher one: from 0.1 on it shows. With 0, each picture is as image_to_pixels makes it, and
-        only what doesn't change at all is shared."""
+        less text, and a rougher one: from 0.1 on it shows. With 0, each pixel takes the closest of the same colors
+        for the whole video, and only what doesn't change at all is shared."""
     solid = isinstance(colors, int) if solid is None else solid
     small, picks, frame_ticks = _sampled(source, cols, rows, _aspect(solid), frame_ticks, start, duration, max_frames,
                                          invert)

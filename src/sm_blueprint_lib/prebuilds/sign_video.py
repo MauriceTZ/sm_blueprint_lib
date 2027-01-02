@@ -28,10 +28,9 @@ __all__ = ["sign_video", "fit_steady", "SMOOTH_SIGNS"]
 
 # The signs that a TV can have for the game to run well. The script of every sign looks at its wire, its color and its
 # text in each step of the game's logic, 40 per second, whether it is on or off, seen or not, and nothing in a blueprint
-# changes that: only how many there are counts. Measured with TVs of 96x64 pixels, on a PC where the game draws 165
-# frames per second without them: 2462 signs leave 85, and 4957 leave 28, or 40 while they are all off. So each one
-# takes about 3.8 us of a step. 2000 of them take 8 ms and leave about 100 frames per second, by those numbers; steps
-# longer than a frame show as stuttering
+# changes that: only how many there are counts. Measured with TVs 96 pixels wide, on a PC where the game draws 165
+# frames per second without them: 1997 signs leave 98, 2462 leave 85, and 4957 leave 28, or 40 while they are all off.
+# So each one takes about 3.8 us of a step, and 2000 of them, 8 ms. Steps longer than a frame show as stuttering
 SMOOTH_SIGNS = 2000
 _DIGITAL_SIGNS = SHAPEID.Small_Digital_Sign, SHAPEID.Medium_Digital_Sign, SHAPEID.Large_Digital_Sign
 _MARGIN = 0.15  # blocks of black around the picture, at least
@@ -55,7 +54,7 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     frame_ticks, start, duration, max_frames: as in animation_to_grid: ticks per frame (40 per second; None: at its own
         speed) and the part to use.
     colors, gamma, black, dither, invert, solid: as in image_to_pixels. By default, white and dark gray; with
-        colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text. colors=32 is in color.
+        colors=["FFFFFF"], only white, it has fewer signs, but the shadows are worse. colors=32 is in color.
     steady: how much better a sign has to make the picture to be there, 0-1 (see animation_to_pixels). More makes a
         smaller blueprint with fewer signs: the game doesn't place it if packet_size(bp) is over MAX_PACKET, and it
         slows down with more signs than SMOOTH_SIGNS. fit_steady finds the least one for both.
@@ -111,8 +110,8 @@ def fit_steady(build, steady: float | None = None, limit: int = MAX_PACKET, sign
     report: report(steady, size, signs) is called after each try that isn't the last one.
     Returns (the two things that build returned, the size of the packet, its number of signs, steady). One of the two
     numbers is over its limit if not even the most that it tries, 0.25, makes it fit."""
-    tried, last = {}, bool(steady)
-    steady = steady or _STEADY
+    tried, last = {}, steady is not None
+    steady = _STEADY if steady is None else steady
     while True:
         blueprint, rest = build(steady)
         text = blueprint if isinstance(blueprint, str) else dump_string_from_blueprint(blueprint)
@@ -131,8 +130,10 @@ def fit_steady(build, steady: float | None = None, limit: int = MAX_PACKET, sign
             # Between the last one that takes too much and the first one that fits. It falls faster and faster, so a bit
             # from that line to a straight one
             wanted = (2 * wanted + a + (b - a) * (tried[a] - 0.97) / (tried[a] - tried[b])) / 3
+        else:
+            wanted = max(wanted, b * 1.1 ** len(tried))  # if it hardly falls, in longer and longer steps
         wanted = min(math.ceil(1000 * wanted) / 1000, _MOST_STEADY)
-        if fits < 1 and (len(tried) == 7 or wanted in tried):  # enough: the best one so far
+        if fits < 1 and (len(tried) >= 7 or wanted in tried):  # enough: the best one so far
             if fits == steady:
                 return blueprint, rest, size, count, steady
             wanted, last = fits, True
