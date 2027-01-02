@@ -159,25 +159,25 @@ The game centers a text on its widest line but measures it *without its blanks*,
 #### Videos in small pixels
 **[Convert a video or a GIF in your browser](https://mauricetz.github.io/sm_blueprint_lib/video)**, without installing anything: the page runs this same code, shows how it will look and gives you the blueprint's folder.
 
-`sign_video` builds a TV that plays a GIF or a video in pixels of 0.108 x 0.100 blocks: 13.5 of them in the place of a cell of the character grid. Each one is a blank with a few combining marks over it, which take no width and cover the pixel between them.
+`sign_video` builds a TV that plays a GIF or a video in small pixels: up to 16 of them in the place of a cell of the character grid. Each one is made of blanks with a few combining marks over them, which take no width and cover the pixel between them.
 ```python
 tv = sm.sign_video(bp, "clip.mp4", cols=64, colors=32, pos=None)  # a GIF, a video (needs PyAV) or a list of pictures
 # tv.switch turns it on and off; anything else can drive it too: sm.connect(button, tv.enable)
 ```
-With `pos=None` the TV stands on the ground. The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A sign draws one of every 6 rows of pixels, so a frame takes up to 6 signs for each color of text, whatever its size, and a Timer:
+With `pos=None` the TV stands on the ground. The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A line of text is as tall as 6 pixels, and a sign draws two of every 6 rows if they are solid, or one if they have fills. So a frame takes 3 signs for each color of text, or 6, whatever its size, and a Timer:
 
 | `colors` | signs per frame | |
 |---|---|---|
-| a number | up to 3 each, or 6 with fills | color: as many as that picked from the video |
+| a number | up to 3 each, or 6 with fills | color, picked from the video. Solid pixels have up to that many in each group of frames that share signs, and fills, in the whole video |
 | `None` (default) | 12 | grays, with white text and a dark gray for the shadows (`sm.GRAYS`) |
 | `["FFFFFF"]` | 6 | grays with white text only: worse shadows, but 60% of the text |
 | a list | up to 3 each, or 6 with fills | the given ones |
 
 What is dark can be drawn in two ways, and `solid` chooses one:
-- **Solid pixels** (`solid=True`), all of them full, and what is dark takes a dark color. It has no gaps and it looks the best, but each tone is one more color, with its own signs. It's what `colors=32` does. For grays, it picks 8 of them.
-- **Fills** (`solid=False`), thinner pixels of a brighter color: 13 of them (`sm.PIXEL_FILLS`), from a thin line to a nearly solid square. Few colors are enough, but from close you can see the gaps. It's what grays do, as they take a third of the signs this way. The darkest one looks 17% as bright as white, so darker tones are a pattern of that one and blank pixels, and so are the ones between two grays (`dither=False` takes the nearest one instead, better for flat drawings).
+- **Solid pixels** (`solid=True`), of 0.090 x 0.100 blocks, all of them full, and what is dark takes a dark color. They have no gaps, and the picture looks the closest to the video. It's what `colors=32` does. For grays, it picks 8 of them.
+- **Fills** (`solid=False`), of 0.108 x 0.100 blocks: what is dark is a thinner pixel of a brighter color. There are 13 of them (`sm.PIXEL_FILLS`), from a thin line to a nearly solid square. Few colors are enough, but from close you can see the gaps. It's what grays do, as they take half of the signs this way. The darkest one looks 17% as bright as white, so darker tones are a pattern of that one and blank pixels, and so are the ones between two grays (`dither=False` takes the nearest one instead, better for flat drawings).
 
-In color, both take about the same size for the same quality. A lower `gamma` than 2.2 makes a dark video lighter.
+A lower `gamma` than 2.2 makes a dark video lighter.
 
 How large a video can be depends on its text and on its signs. To place a blueprint, the game sends its JSON in one packet, compressed with LZ4, and drops it if that takes more than 512 KB: the lift stays empty, and only the console of the game started with `-dev` says why (`Sending packet is too large: 725637, limit: 524288`). `sm.packet_size(bp)` gives that same number for any blueprint without opening the game, and `sm.MAX_PACKET` is the limit.
 

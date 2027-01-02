@@ -72,8 +72,8 @@ PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u03
                (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
                (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
 # The marks that cover a whole pixel, at each one of the two stops of the pen in it: the ones that go over the letters,
-# and the ones that go under them, for the row 3 pixels lower. They were searched in the font and then seen in game: from
-# very close there are a few dark dots between them, 0.2% of the picture at most
+# and the ones that go under them, for the row 3 pixels lower. Found by a search over the font. Nearly these same ones
+# were tried in game: from very close there are a few dark dots between them, 0.2% of the picture
 PIXEL_SOLID = ("\u0312\u0314\u0343", "\u0312\u0314\u0343"), ("\u0319\u0327\u1dca", "\u0321\u0329\u1ab9")
 GRAYS = ["FFFFFF", "606060"]  # the colors of the text by default: white, and a dark gray for the shadows
 _SOLID_GRAYS = 8  # and how many grays are picked if the pixels are solid
@@ -564,7 +564,7 @@ def image_to_pixels(image, cols: int, rows: int | None = None, *, colors=None, g
                     black: float = _BLACK, dither: bool = True, invert: bool = False,
                     solid: bool | None = None) -> PixelPicture:
     """A picture (a path or a PIL image; needs Pillow) as pixels, `cols` of them wide. `rows` keeps its proportions when
-    left out (pixels are nearly square: 0.108 x 0.100 blocks).
+    left out (pixels are nearly square).
 
     colors: the paint of the texts, hex, 3 signs each, or 6 if the pixels have fills. None: white and a dark gray,
         GRAYS. ["FFFFFF"], only white, takes half the signs. A number picks up to that many from the picture. A pixel

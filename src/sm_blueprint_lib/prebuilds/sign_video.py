@@ -44,11 +44,12 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
                black: float = _BLACK, dither: bool = True, invert: bool = False, solid: bool | None = None,
                steady: float = _STEADY, backdrop: str = "000000", bezel: str = "1B262D", loop: bool = True,
                switch: bool = True, doglitchweld: bool = True) -> SignAnimation:
-    """A TV that plays a GIF or a video. With 64 cols it is 12 blocks wide.
+    """A TV that plays a GIF or a video. With 64 cols it is 12 blocks wide, or 11 if its pixels are solid.
 
     source: a GIF, WebP or APNG (a path or a PIL image, needs Pillow), a video (a path, needs PyAV: pip install av), a
         list of pictures, one per frame, or frames already made with animation_to_pixels.
-    cols, rows: size of the picture in pixels of 0.108 x 0.100 blocks. rows keeps its proportions when left out.
+    cols, rows: size of the picture in pixels of 0.108 x 0.100 blocks, or 0.090 x 0.100 if they are solid. rows keeps
+        its proportions when left out.
     pos: the picture is centered on the center of a Small sign at pos, or half a block to the right or up. None: the TV
         stands on the ground, z = 0, from x = 0 on.
     frame_ticks, start, duration, max_frames: as in animation_to_grid: ticks per frame (40 per second; None: at its own

@@ -79,7 +79,8 @@ def command_line():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", nargs="?", help="a GIF, WebP or APNG, or a video (MP4, WebM...)")
     parser.add_argument("--cols", type=int, default=64, metavar="N",
-                        help="width of the picture in pixels; 64 are 7 blocks (default: %(default)s)")
+                        help="width of the picture in pixels; 64 are 7 blocks, or 6 if they are solid (default: "
+                             "%(default)s)")
     parser.add_argument("--rows", type=int, metavar="N",
                         help="its height (default: the one that keeps its proportions)")
     parser.add_argument("--gray", type=int, choices=[1, 2], default=2,
@@ -87,11 +88,13 @@ def command_line():
                              "only white, which takes 60%% of the text (default: %(default)s)")
     parser.add_argument("--colors", type=text_colors, metavar="N",
                         help="a color picture with up to N colors, 64 at most, picked from it, or with these ones: "
-                             "FF0000,00FF00,0000FF. More of them take a bit more of the packet")
+                             "FF0000,00FF00,0000FF. If the pixels are solid, each group of frames that share signs "
+                             "has its own N")
     parser.add_argument("--solid", action=argparse.BooleanOptionalAction,
                         help="draw all the pixels full, the dark ones in a dark color, instead of thinner ones of a "
-                             "brighter color. It looks better. For a gray picture, with 8 grays, or only black and "
-                             "white with --gray 1 (default: only if the colors are picked from the picture)")
+                             "brighter color. It looks better and takes more signs. For a gray picture, with 8 grays, "
+                             "or only black and white with --gray 1 (default: only if the colors are picked from the "
+                             "picture)")
     parser.add_argument("--start", type=float, default=0, metavar="SECONDS", help="where to start in the video")
     parser.add_argument("--seconds", type=float, metavar="SECONDS", help="how much of it to use (default: all)")
     parser.add_argument("--ticks", type=int, metavar="N",
