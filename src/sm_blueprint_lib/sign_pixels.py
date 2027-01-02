@@ -69,8 +69,9 @@ PIXEL_FILLS = ((0.0, ""), (0.35, "\u1dc2"), (0.46, "\u0329"), (0.52, "\u0329\u03
                (0.75, "\u0318\u0319\u031f"), (0.815, "\u031d\u031e\u031f\u0328"), (0.845, "\u0316\u0325\u0327"),
                (0.905, "\u031d\u0325\u0348"), (0.945, "\u0325\u0327\u0345\u0348"), (1.0, "\u0319\u0327\u0328\u1ab8"))
 # The marks that cover a whole pixel, at each one of the two stops of the pen in it: the ones that go over the letters,
-# and the ones that go under them, for the row 3 pixels lower
-PIXEL_SOLID = (("\u0313\u0314\u0343", "\u0312\u0343"), ("\u0319\u0327\u1dca", "\u0321\u0329\u1ab9"))
+# and the ones that go under them, for the row 3 pixels lower. They were searched in the font and then seen in game: from
+# very close there are a few dark dots between them, 0.2% of the picture at most
+PIXEL_SOLID = ("\u0312\u0314\u0343", "\u0312\u0314\u0343"), ("\u0319\u0327\u1dca", "\u0321\u0329\u1ab9")
 GRAYS = ["FFFFFF", "606060"]  # the colors of the text by default: white, and a dark gray for the shadows
 _SOLID_GRAYS = 8  # and how many grays are picked if the pixels are solid
 _STEP = 0.08  # the shades of a color are at least this far apart: the fewer different pixels there are, the more a text
