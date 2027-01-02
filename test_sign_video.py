@@ -10,13 +10,14 @@ import random
 import sys
 from collections import Counter
 
-from numpy import arange, array, clip, flatnonzero, full, interp, log, maximum, pad, where, zeros
+from numpy import arange, array, clip, flatnonzero, full, interp, log, ones, stack, where, zeros
 from numpy.random import default_rng
 
 from src.sm_blueprint_lib import *
 from src.sm_blueprint_lib import sign_pixels
 from src.sm_blueprint_lib.sign_grid import _BLANK_PX
-from src.sm_blueprint_lib.sign_pixels import _EYE, _LONGEST, _SIGNS, _STEP, _colored, _groups, _join, _paint, _shades, _shown, _split
+from src.sm_blueprint_lib.sign_pixels import (_EYE, _LONGEST, _PIXEL, _SIGN, _STEP, _TONES, _join, _paint, _plan, _shades, _shown,
+                                              _split)
 from test_sign_animation import check, check_shown, failures, timelines
 from test_sign_character_screen import cells_of, mounted
 
@@ -236,7 +237,7 @@ def test_colors():
     check(abs(_shown("606060") - 124 / 255).max() < 1e-9 and list(_shown("FF0000")) == [1, 0, 0], "how the game shows a paint")
     rng = default_rng(8)
     photo = image((clip(rng.random((6, 9, 3)).repeat(6, 0).repeat(9, 1) + rng.normal(0, 0.02, (36, 81, 3)), 0, 1) * 255).round(), "RGB")
-    for solid, most in ((False, (0.08, 0.055, 0.03)), (True, (0.1, 0.07, 0.02))):
+    for solid, most in ((False, (0.08, 0.055, 0.03)), (True, (0.12, 0.08, 0.02))):
         off = [abs(look(image_to_pixels(photo, 81, 36, colors=count, dither=False, solid=solid)) - array(photo) / 255).mean() for count in (4, 8, 16, 64)]
         check(off[0] > 1.3 * off[1] > 1.6 * off[2] > 1.6 * off[3] and all(a < b for a, b in zip(off[1:], most)), f"more colors get closer, solid {solid}: {off}")
     # A picture of one hue only, and one color for a picture that has more
@@ -251,13 +252,6 @@ def test_colors():
     check(image_to_pixels(stripes, 40, 8, colors=["FF0000", "ff0000"]).colors == ["FF0000"], "the same color twice")
     check(image_to_pixels(image(zeros((8, 8))), 8, colors=4).layers() == [], "a black picture")
     check_solid(stripes, photo)
-    # A color that few parts would take isn't worth its signs, unless they are free
-    values, colors = zeros((30, 60, 3)) + array([0.9, 0.1, 0.1]), array([[1, 0, 0], [0, 1, 0], [1, 0.2, 0.1]], dtype=float)
-    values[4] = [0.1, 0.9, 0.1]
-    for price, wanted in ((0, {2, 1}), (1, {2, 1}), (60, {2})):
-        chosen = _colored(values, colors, price)
-        check(set(chosen.ravel().tolist()) == wanted, f"with a price of {price}, the colors {set(chosen.ravel().tolist())}")
-        check(1 not in wanted or (chosen[4] == 1).all() and (chosen[:4] == 2).all(), "each part with its color")
 
 
 def check_solid(stripes, photo):
@@ -265,9 +259,9 @@ def check_solid(stripes, photo):
     full, ramp = len(PIXEL_FILLS) - 1, image([range(256)] * 8)
     picture = image_to_pixels(photo, 81, 36, colors=12)
     seen, shown = array(photo) / 255, array([_shown(color) for color in picture.colors])
-    away, blank = ((seen[:, :, None] - shown) ** 2).sum(3), picture.fills == 0
+    away, blank = (((seen[:, :, None] - shown) @ _TONES) ** 2).sum(3), picture.fills == 0
     check(picture.solid and set(picture.fills[~blank]) == {full} and (picture.owner == away.argmin(2))[~blank].all(), "each pixel takes the closest color")
-    check(0 < blank.sum() < 200 and (blank == ((seen ** 2).sum(2) < away.min(2))).all(), "or none if black is closer")
+    check(0 < blank.sum() < 200 and (blank == (((seen @ _TONES) ** 2).sum(2) < away.min(2))).all(), "or none if black is closer")
     check(12 >= len(picture.colors) > 9 and min(shown.max(1)) < 0.5 < max(shown.max(1)), f"also the dark ones: {picture.colors}")
     # A few grays, and one color
     picture = image_to_pixels(ramp, 256, 8, solid=True)
@@ -418,56 +412,57 @@ def test_parts():
         check(all((parts[0, k].reshape(6, 10, -1)[0, 0] == values[0, k // wide * 6, k % wide * 10]).all() for k in range(high * wide)), f"{shape}: the corners of the parts")
 
 
-def error_of(groups, values, price):
-    """What _groups makes small: how far each picture is from the average that it shares, and what drawing takes."""
-    total, seen = 0, maximum(values, 0.1)
-    for first, end, here in groups:
-        away = seen[first:end] - seen[first:end].mean(0)
-        around = pad(away, ((0, 0), (1, 1), (1, 1), (0, 0)), "edge")
-        soft = sum(w * around[:, 1 + r:1 + r + away.shape[1], 1 + c:1 + c + away.shape[2]] for (r, c), w in
-                   {(r, c): (2 - abs(r)) * (2 - abs(c)) / 16 for r in (-1, 0, 1) for c in (-1, 0, 1)}.items())
-        error = _split(0.7 * away ** 2 + 0.3 * 64 / 9 * soft ** 2).mean(3).sum((0, 2))
-        total += error[here].sum() + price * (len(here) + _SIGNS)
-    return total
+def cost_of(values, colors, kinds, steady, sizes, shows, owner):
+    """What _plan makes small: the error, and what its signs and its pixels take."""
+    count, pixels = values.shape[:2]
+    seen = where(owner[..., None] < 0, 0, colors[owner])
+    groups = (arange(count)[:, None] >> sizes) + 1000 * sizes
+    lit = owner >= 0
+    signs = {(*key,) for key in stack([groups, owner, kinds[None].repeat(count, 0)], 2)[lit].tolist()}
+    drawn = {(*key,) for key in stack([groups, arange(pixels)[None].repeat(count, 0)], 2)[lit].tolist()}
+    return ((values - seen) ** 2).mean(2).sum() + steady ** 2 * (_SIGN * len(signs) + _PIXEL * len(drawn))
 
 
-def test_groups():
-    """Every part that isn't blank is drawn once for each picture, and it is worth it."""
+def test_plan():
+    """Every pixel is drawn once for each picture, the same in all the pictures of its group, and it is worth it."""
     rng = default_rng(6)
-    for shape in ((13, 24, 40, 1), (8, 18, 30, 3), (1, 12, 20, 1), (2, 7, 11, 3), (64, 12, 20, 1), (150, 12, 20, 3)):
-        steps = rng.normal(0, 1, shape) * rng.choice([0, 0.004, 0.03], (1, shape[1] // 6 + 1, shape[2] // 10 + 1, 1)).repeat(6, 1).repeat(10, 2)[:, :shape[1], :shape[2]]
-        values = clip(rng.random((1, *shape[1:])) * 0.8 + 0.2 + steps.cumsum(0), 0, 1)
-        values[:, :6, :10] = 0.05  # a blank part
-        for price in (1e-9, 0.02, 0.3, 1e6):
-            groups, label = _groups(values, price, 0.1), f"{shape}, price {price}"
-            parts = _split(values).shape[1]
-            times = zeros((shape[0], parts), dtype=int)
-            for first, end, here in groups:
-                times[first:end, here] += 1
-                span = 2 ** math.ceil(math.log2(end - first))
-                check(first % span == 0 and (end - first == span or end == shape[0]) and end <= shape[0], f"{label}: a group from {first} to {end}")
-            check((times[:, 0] == 0).all() and (times[:, 1:] == 1).all(), f"{label}: parts missing or drawn twice")
-            alone = [(k, k + 1, arange(1, parts)) for k in range(shape[0])]
-            for other, name in ((alone, "each picture on its own"), ([(0, shape[0], arange(1, parts))], "all of them together")):
-                check(error_of(groups, values, price) <= error_of(other, values, price) * 1.001 + 1e-6, f"{label}: {name} is better")
-    # What is darker than black doesn't count
-    values = zeros((8, 6, 10, 1)) + 0.8
-    values[:, :, 5:] = rng.random((8, 6, 5, 1)) * 0.09
-    groups = [(first, end, len(here)) for first, end, here in _groups(values, 1e-9, 0.1)]
-    check(groups == [(0, 8, 1)], f"changes under black: {groups}")
-    # The parts that change on their own join the pictures where more of them do
-    values = zeros((8, 60, 100, 1)) + 0.5
-    values[4:] += 0.2
-    values[3:, :6, :10] = 0.71
-    groups = [(first, end, len(here)) for first, end, here in _groups(values, 0.4, 0.1)]
-    check(groups == [(0, 4, 100), (4, 8, 100)], f"a part that changes a picture earlier than the rest: {groups}")
+    for count, rows, cols, channels in ((13, 24, 40, 1), (8, 18, 30, 3), (2, 7, 11, 3), (64, 12, 20, 1), (150, 9, 20, 3)):
+        kinds, colors = (arange(rows) % 3).repeat(cols), rng.random((12, channels)).astype("float32")
+        back, square = rng.integers(0, 12, rows * cols), zeros((count, rows, cols), dtype=int)
+        for k in range(count):
+            square[k, 2:6, k % cols:k % cols + 4] = 1 + k % 11
+        owner = where(square.reshape(count, -1) > 0, square.reshape(count, -1), back)
+        values = (colors[owner] + rng.normal(0, 0.01, (count, rows * cols, channels))).astype("float32")
+        values[:, :5] = 0  # some blank pixels
+        for steady in (0.004, 0.03, 0.1, 0.25):
+            label = f"{count} of {cols}x{rows}, {channels} channels, steady {steady}"
+            sizes, shows, owner, paints = _plan(values, ones(count, dtype="float32"), colors, steady, kinds, True, False)
+            check((owner[:, :5] == -1).all(), f"{label}: something in a blank pixel")
+            check([paint.shape for paint in paints] == [(math.ceil(count / 2 ** k), 12, channels) for k in range(len(paints))], f"{label}: {[paint.shape for paint in paints]}")
+            first, place = arange(count)[:, None] >> sizes << sizes, arange(rows * cols)
+            for what, name in ((sizes, "size"), (shows, "picture"), (owner, "color")):
+                check((what == what[first, place]).all(), f"{label}: the {name} changes in a group")
+            check(((shows >= first) & (shows < first + 2 ** sizes)).all(), f"{label}: it shows a picture of another group")
+            got = cost_of(values, colors, kinds, steady, sizes, shows, owner)
+            near = ((values[:, :, None] - colors) ** 2).mean(3).argmin(2)
+            near[:, :5] = -1
+            top, still = len(paints) - 1, near[count // 2][None].repeat(count, 0)
+            for other, name in (((0 * sizes, shows, near), "each picture on its own"), ((0 * sizes + top, shows, still), "all of them together")):
+                check(got <= 1.02 * cost_of(values, colors, kinds, steady, *other), f"{label}: {name} is better")
+    # A color that is free is the average of what it draws, in each group
+    values = zeros((8, 600, 3), dtype="float32") + 0.5
+    values[:4, :300], values[4:, 300:] = 0.3, 0.8
+    given = array([[0.2] * 3, [0.6] * 3, [0.7] * 3], dtype="float32")
+    sizes, _, owner, paints = _plan(values, ones(8, dtype="float32"), given, 0.03, zeros(600, dtype=int), True, True)
+    check((sizes == 2).all() and sorted(paints[2][0, k, 0].round(3) for k in set(owner[0])) == [0.3, 0.5] and sorted(paints[2][1, k, 0].round(3) for k in set(owner[4])) == [0.5, 0.8],
+          f"the colors of two groups: {paints[2].round(3).tolist()}")
 
 
 def test_steady():
     """A noisy video of a square over a background: the background stays still, and the square keeps its place."""
     rng, pictures = default_rng(6), []
     for k in range(10):
-        values = 100 + rng.uniform(-6, 6, (36, 60))
+        values = 100 + rng.uniform(-4, 4, (36, 60))
         values[8:20, 5 * k:5 * k + 12] = 255
         pictures.append(image(values.round()))
     still, _ = animation_to_pixels(pictures, 60, 36, dither=False)
@@ -477,18 +472,34 @@ def test_steady():
     check(len({picture.fills[24:].tobytes() for picture in still}) == 1, "the background is still")
     size = lambda frames: sum(len(text) for text, *_ in {layer for layers in shared_layers(frames) for layer in layers})
     check(size(still) < 0.75 * size(moving), f"{size(still)} characters, and {size(moving)} with steady=0")
-    # A few pixels of another color are worth its signs in a part that lasts, and not in a single picture
+    # A few pixels of another color are worth its signs if they last, and not in two pictures
     dots = zeros((60, 60, 3)) + array([200, 0, 0])
-    dots[::6, ::5] = [0, 200, 0]
+    dots[::30, ::20] = [0, 200, 0]
     clips = [image(clip(dots + rng.integers(-1, 2, dots.shape), 0, 255), "RGB") for _ in range(16)]
-    for count in (1, 16):
+    for count in (2, 16):
         frames, _ = animation_to_pixels(clips[:count], 60, 60, colors=["FF0000", "00FF00"], steady=0.25)
         used = {color for layers in shared_layers(frames) for _, color, _ in layers}
-        check(len({picture.fills.tobytes() for picture in frames}) == 1 and len(used) == 1 + (count > 1), f"{count} pictures of red with green dots: {used}")
+        check(len({picture.fills.tobytes() for picture in frames}) == 1 and len(used) == 1 + (count > 2), f"{count} pictures of red with green dots: {used}")
     # The same with colors, and more of it takes fewer of them
     clips = [image(array(picture)[..., None] * array([1, 0.6 + 0.03 * k, 0.3]), "RGB") for k, picture in enumerate(pictures)]
-    sizes = [size(animation_to_pixels(clips, 60, 36, colors=12, steady=steady)[0]) for steady in (0.01, 0.05, 0.2)]
-    check(sizes[0] > sizes[1] > sizes[2], f"characters with more and more steady: {sizes}")
+    made = [animation_to_pixels(clips, 60, 36, colors=12, steady=steady)[0] for steady in (0.01, 0.05, 0.2)]
+    signs = [len({layer for layers in shared_layers(frames) for layer in layers}) for frames in made]
+    check(signs[0] > signs[1] > 2 * signs[2] and size(made[0]) > size(made[1]) > size(made[2]), f"signs with more and more steady: {signs}")
+    off = [abs(array([look(picture) for picture in frames]) - array([array(clip_) for clip_ in clips]) / 255).mean() for frames in made]
+    check(off[0] < off[1] < off[2] < 0.06, f"and how far it looks from the video: {off}")
+    # Each picture is drawn whole, also if it is changed by hand later, or if only some of them are used
+    frames = made[1]
+    changed = PixelPicture(frames[4].fills.copy(), frames[4].colors, frames[4].owner, True, frames[4].group)
+    changed.fills[:20, :30] = 0
+    for some in (frames, frames[3:6], [*frames[:4], changed, *frames[5:]], [frames[0], PixelPicture(frames[1].fills, frames[1].colors, frames[1].owner, True)]):
+        for picture, layers in zip(some, shared_layers(some)):
+            check_picture(picture, layers, (0, 0), f"{len(some)} pictures in groups")
+    check(all(len(picture.colors) == len(set(picture.colors)) and set(picture.owner[picture.fills > 0]) == set(range(len(picture.colors))) for picture in frames), "only the colors that it uses")
+    # A picture that stays for longer is worth more signs, and one that doesn't move keeps its colors
+    photo = image(clip(rng.random((6, 10, 3)).repeat(6, 0).repeat(6, 1) * 200 + rng.integers(0, 50, (36, 60, 3)), 0, 255), "RGB")
+    once, longer = (len(animation_to_pixels([photo] * count + [clips[0]], 60, 36, colors=32, steady=0.05)[0][0].colors) for count in (1, 20))
+    alone = len(animation_to_pixels(photo, 60, 36, colors=32)[0][0].colors)
+    check(once < 0.8 * longer and alone > 28, f"{once} colors in a frame, {longer} in 20 and {alone} if it is alone")
 
 
 def test_tv():
@@ -542,7 +553,7 @@ def test_tv():
               f"{cols}x{rows} on the ground: {moved}")
     # From a source: the same frames, and the colors of the blocks
     bp, picture = Blueprint(), image([range(0, 256, 4)] * 36)
-    tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], backdrop="101010", bezel="808080")
+    tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], steady=0.01, backdrop="101010", bezel="808080")
     check(tv.frame_ticks == 5 and len(tv.frames) == 2 and {s.color for s in tv.frames[0]} == {"FFFFFF", "606060"}, "from pictures")
     check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 4, "colors of the TV")
     noisy = [image([[rng.randrange(195, 205) for _ in range(120)] for _ in range(72)]) for _ in range(4)]
@@ -658,7 +669,7 @@ def test_fitted():
 
 if __name__ == "__main__":
     for test in (test_fills, test_place, test_long, test_light, test_colors, test_sources, test_layers, test_shared, test_parts,
-                 test_groups, test_steady, test_tv, test_play, test_fitted):
+                 test_plan, test_steady, test_tv, test_play, test_fitted):
         before = len(failures)
         test()
         print(f"{test.__name__}: {'OK' if len(failures) == before else 'FAILED'}")

@@ -14,9 +14,9 @@ How large a video can be depends on two limits:
   stays empty, and only the console of the game started with -dev says why: "Sending packet is too large".
 - All the signs slow the game down, even the ones that are off. On a PC where the game draws 165 frames per second
   without them, 2462 signs leave 85 and 4957 leave 28. So a video gets up to 2000, or what --signs says.
-This looks for the least --steady with which yours stays under both: more of it leaves still what barely moves and gives
-each part of the picture fewer colors. It prints how many signs it has and how much of the packet it takes, the same
-number as the console.
+This looks for the least --steady with which yours stays under both: more of it leaves only the signs that make the
+picture better the most, so there are fewer colors and what barely moves stays still. It prints how many signs it has and
+how much of the packet it takes, the same number as the console.
 
 Each TV has a Switch under its left side: on plays in a loop, off stops at the end of the loop (wait for it to stop
 before turning it on again). The first time the game loads a blueprint, its gates don't start working all at once:
@@ -102,9 +102,9 @@ def command_line():
     parser.add_argument("--black", type=float, default=0.1, metavar="V",
                         help="how dark counts as black, which is left blank, from 0 to 1 (default: %(default)s)")
     parser.add_argument("--steady", type=float, metavar="V",
-                        help="how much error is worth not drawing a part of the picture again, from 0 to 1: more "
-                             "makes the blueprint smaller, but what barely moves stays still and there are fewer "
-                             f"colors in each part (default: the least that fits, from {_STEADY} on)")
+                        help="how much better a sign has to make the picture to be there, from 0 to 1: more makes the "
+                             "blueprint smaller, with fewer signs, but there are fewer colors and what barely moves "
+                             f"stays still (default: the least that fits, from {_STEADY} on)")
     parser.add_argument("--signs", type=int, default=SMOOTH_SIGNS, metavar="N",
                         help="the most signs that it can have. All of them slow the game down, even the ones that are "
                              "off: where it draws 165 frames per second, 2462 signs left 85 and 4957 left 28. More of "

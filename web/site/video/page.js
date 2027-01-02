@@ -267,8 +267,7 @@ const changed = converter({
       const other = ["a smaller width"];
       if (moves) other.push("a shorter part", "fewer frames per second");
       if (signs / fields.signs > packet / most) other.push("more Digital Signs");
-      lines.push((moves ? "To fit, the parts of the picture that barely change stay still, and each one has fewer colors. "
-        : "To fit, each part of the picture has fewer colors. ") +
+      lines.push((moves ? "To fit, it has fewer colors, and what barely changes stays still. " : "To fit, it has fewer colors. ") +
         `It will be sharper with ${other.join(", ").replace(/, (?=[^,]*$)/, " or ")}.`);
     }
     return lines;

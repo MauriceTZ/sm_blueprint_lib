@@ -168,10 +168,10 @@ With `pos=None` the TV stands on the ground. The text shows right on the surface
 
 | `colors` | signs per frame | |
 |---|---|---|
-| a number | up to 6 each | color: as many as that picked from the video |
+| a number | up to 3 each, or 6 with fills | color: as many as that picked from the video |
 | `None` (default) | 12 | grays, with white text and a dark gray for the shadows (`sm.GRAYS`) |
 | `["FFFFFF"]` | 6 | grays with white text only: worse shadows, but 60% of the text |
-| a list | up to 6 each | the given ones |
+| a list | up to 3 each, or 6 with fills | the given ones |
 
 What is dark can be drawn in two ways, and `solid` chooses one:
 - **Solid pixels** (`solid=True`), all of them full, and what is dark takes a dark color. It has no gaps and it looks the best, but each tone is one more color, with its own signs. It's what `colors=32` does. For grays, it picks 8 of them.
@@ -190,7 +190,7 @@ The signs slow the game down. Each one runs its script in every step of the game
 
 `sm.SMOOTH_SIGNS`, 2000, is a good limit: by those numbers, they leave about 100 there. With many more, the picture also stutters, as each step takes longer than a frame.
 
-So `sign_video` writes as little as it can. Each part of the picture, 10x6 pixels, that looks alike in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them, and it takes only the few colors that suit it best. `steady` (0-1, 0.03 by default) is how much error that is worth: more of it makes a smaller blueprint with fewer signs, but what barely moves stays still and the colors get rougher. `fit_steady` looks for the least `steady` with which a video stays under both limits:
+So `sign_video` uses as few signs as it can. What barely changes in 2, 4, 8... frames in a row is drawn once, in signs that are on for all of them; each pixel chooses its frames on its own, so what moves doesn't bring along what is around it. And each group of frames only has the signs that make it better by more than a price, `steady` (0-1, 0.03 by default), with its own colors. More of it makes a smaller blueprint with fewer signs, but there are fewer colors and what barely moves stays still. `fit_steady` looks for the least `steady` with which a video stays under both limits:
 ```python
 def build(steady):
     bp = sm.Blueprint()
@@ -200,15 +200,15 @@ bp, tv, size, signs, steady = sm.fit_steady(build, signs=sm.SMOOTH_SIGNS)  # wit
 ```
 For a video of 5 s, 70 frames in which nearly everything moves, it was:
 
-| pixels | colors | `steady` |
-|---|---|---|
-| 140x151 | 16 | 0.033 |
-| 140x151 | 64 | 0.057 |
-| 200x216 | 2 grays, with fills | 0.048 |
-| 200x216 | 64 | 0.101 |
-| 300x324 | 64 | 0.170 |
+| pixels | colors | `steady` | signs | KB |
+|---|---|---|---|---|
+| 96x87 | 32 | 0.030 | 1881 | 324 |
+| 140x126 | 32 | 0.044 | 1789 | 481 |
+| 200x180 | 32 | 0.105 | 1110 | 488 |
+| 200x216 | 2 grays, with fills | 0.074 | 520 | 507 |
+| 300x270 | 32 | 0.206 | 894 | 508 |
 
-From 0.1 on, blocks start to be visible, and 0.25 is the most that it tries. 16 colors take a third less than 64. If a video still looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`, or give it more signs.
+From 0.1 on it gets rough, with loose pixels of other colors, and 0.25 is the most that it tries. 64 colors take about the same as 32, as each group of frames only keeps the ones that it needs. If a video still looks too rough, or doesn't fit, use fewer `cols`, more `frame_ticks` or a shorter `duration`, or give it more signs.
 
 `animation_to_pixels` and `image_to_pixels` make the frames only, `sm.PixelPicture`s with the fill of each pixel, that `sign_animation` also takes; `picture.layers()` gives the signs to place by hand, and `sm.shared_layers(pictures)` those of a video. `python test_sign_video.py` checks that every pixel falls in its place and simulates the logic; `python demo_sign_video.py` builds a test card and a test video, or your own one, with `fit_steady`: `python demo_sign_video.py clip.mp4 --cols 96` (`--help` shows its options).
 

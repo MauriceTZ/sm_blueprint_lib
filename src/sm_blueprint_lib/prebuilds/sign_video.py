@@ -1,5 +1,5 @@
 """A TV made of Digital Signs that plays a GIF or a video in small pixels (see sign_pixels.py): a frame
-takes up to 6 signs for each color of its text, and a Timer. What stays the same for a while is in
+takes some signs for each color of its text, and a Timer. What stays the same for a while is in
 signs that several frames share.
 
 The text shows right on the surface of a black block, the screen. The bodies of the signs, glitch-welded in 3 spots
@@ -35,7 +35,7 @@ __all__ = ["sign_video", "fit_steady", "SMOOTH_SIGNS"]
 SMOOTH_SIGNS = 2000
 _DIGITAL_SIGNS = SHAPEID.Small_Digital_Sign, SHAPEID.Medium_Digital_Sign, SHAPEID.Large_Digital_Sign
 _MARGIN = 0.15  # blocks of black around the picture, at least
-_MOST_STEADY = 0.25  # where fit_steady() gives up: the parts of the picture are too visible
+_MOST_STEADY = 0.25  # where fit_steady() gives up: too little of the picture is left
 
 
 def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
@@ -55,7 +55,7 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
         speed) and the part to use.
     colors, gamma, black, dither, invert, solid: as in image_to_pixels. By default, white and dark gray; with
         colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text. colors=32 is in color.
-    steady: how much error is worth not drawing a part of the picture again, 0-1 (see animation_to_pixels). More makes a
+    steady: how much better a sign has to make the picture to be there, 0-1 (see animation_to_pixels). More makes a
         smaller blueprint with fewer signs: the game doesn't place it if packet_size(bp) is over MAX_PACKET, and it
         slows down with more signs than SMOOTH_SIGNS. fit_steady finds the least one for both.
     backdrop, bezel: the colors of the screen and of what goes around it.
