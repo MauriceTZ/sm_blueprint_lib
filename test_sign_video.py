@@ -520,11 +520,11 @@ def test_tv():
     for rows, cols, solid in ((36, 64, False), (5, 3, False), (5, 3, True), (30, 17, True), (70, 104, False), (41, 90, True)):
         (width, height), classes = (SOLID_BLOCKS, 3) if solid else (PIXEL_BLOCKS, 6)
         frames = [random_picture(rows, cols, ["FFFFFF", "606060"], 0.4, rng, solid) for _ in range(3)]
-        for options in ({}, {"doglitchweld": False}, {"switch": False}):
+        for options in ({}, {"doglitchweld": False}, {"switch": False, "feet": False}):
             label, bp, pos = f"{cols}x{rows} {options}", Blueprint(), Pos(3, 5, 20)
             tv = sign_video(bp, [frames[0], frames[1], frames[0], frames[2]], pos=pos, frame_ticks=3, **options)
             parts, weld = bp.bodies[0].childs, options.get("doglitchweld", True)
-            screen, side, *others = tv.screen
+            (screen, side, *others, back), feet = tv.screen[:6], tv.screen[6:]
             check(all(abs(p.xaxis) != abs(p.zaxis) for p in parts), f"{label}: valid rotations")
             # The picture is over the screen, with a margin and nothing in front, right on its surface
             signs = list({builtins.id(s): s for frame in tv.frames for s in frame}.values())
@@ -551,9 +551,13 @@ def test_tv():
             [(x, y, z)] = cells_of(tv.enable)
             check(z < side.pos.z and not any((x, k, z) in filled for k in range(y - 9, y - 1)), f"{label}: enable out of reach")
             # Its back is flat, and with it nothing falls off without the lift
-            back = others.pop()
             check(cells_of(back) == {(x, pos.y, z) for block in [screen, side, *others] for x, _, z in cells_of(block)}, f"{label}: the back is {back}")
             check(not loose(parts), f"{label}: {len(loose(parts))} parts fall off without the lift")
+            # It stands on its feet, which are as high as enable, at both ends, and stick out the same at the front and the back
+            check(len(feet) == (2 if options.get("feet", True) else 0), f"{label}: {len(feet)} feet")
+            for foot, end in zip(feet, (side.pos.x, back.pos.x + back.bounds.x - 1)):
+                check({(a, c) for a, _, c in cells_of(foot)} == {(end, z)} and foot.pos.y + foot.bounds.y / 2 == pos.y - 0.5
+                      and foot.bounds.y >= max(3, back.bounds.z / 5), f"{label}: a foot at {foot.pos} of {foot.bounds}")
         # On the ground, for pos=None, and the same otherwise
         there, here = Blueprint(), Blueprint()
         sign_video(there, frames, pos=pos), sign_video(here, frames, pos=None)
@@ -565,7 +569,7 @@ def test_tv():
     bp, picture = Blueprint(), image([range(0, 256, 4)] * 36)
     tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], steady=0.01, backdrop="101010", bezel="808080")
     check(tv.frame_ticks == 5 and len(tv.frames) == 2 and {s.color for s in tv.frames[0]} == {"FFFFFF", "606060"}, "from pictures")
-    check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 5, "colors of the TV")
+    check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 7, "colors of the TV")
     noisy = [image([[rng.randrange(195, 205) for _ in range(120)] for _ in range(72)]) for _ in range(4)]
     still, moving = (sign_video(Blueprint(), noisy, 60, **options) for options in ({}, {"steady": 0}))
     count = [len({builtins.id(s) for frame in tv.frames for s in frame}) for tv in (still, moving)]

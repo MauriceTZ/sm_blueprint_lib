@@ -66,7 +66,7 @@ def convert(source, options, output, look):
     size, limit, most = options.pop("size", None), options.pop("limit"), options.pop("signs")
     cols, rows, ticks = (options.pop(name) for name in ("cols", "rows", "frame_ticks"))
     part = options.pop("start", 0), options.pop("duration", None)
-    tv_options = {name: options.pop(name) for name in ("backdrop", "bezel", "loop", "switch", "doglitchweld")}
+    tv_options = {name: options.pop(name) for name in ("backdrop", "bezel", "loop", "switch", "feet", "doglitchweld")}
     # The file is read only once, although the TV may be made several times
     small, picks, ticks = _sampled(_frames(source, *size) if size else source, cols, rows, _aspect(options["solid"]), ticks,
                                    *part, None, options["invert"])

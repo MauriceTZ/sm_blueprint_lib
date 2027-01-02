@@ -31,7 +31,7 @@ SONGS = sorted((ROOT / "demo_MIDIs").glob("*.[mM][iI][dD]"))
 # The options that the pages have when they open, as they give them to Python
 VIDEO_OPTIONS = dict(cols=48, rows=32, colors=32, solid=True, gamma=2.2, black=0.1, dither=True, invert=False, start=0,
                      duration=None, frame_ticks=2, loop=True, limit=512 * 1024, signs=2000, doglitchweld=True, switch=True,
-                     backdrop="000000", bezel="1B262D")
+                     feet=True, backdrop="000000", bezel="1B262D")
 OPTIONS = dict(dosustain=True, tryImitateInstruments=True, transpose=0, speed=1, compress=True, compress_max_error=2,
                doglitchweld=True, color="000000", color_bass="1A538C", color_synth="CB0A00", color_blip="49642D",
                color_percussion="A9831C")
@@ -221,7 +221,7 @@ def check_videos(converter, folder):
     source.write_bytes(b"".join(picture.convert("RGBA").tobytes() for picture in shown))
     for changes in ({}, dict(solid=False), dict(colors=None, dither=False, loop=False, doglitchweld=False),
                     dict(colors=["FFFFFF"], solid=False, gamma=1.4, black=0.3, invert=True, switch=False, frame_ticks=5,
-                         backdrop="101010", bezel="FF0000")):
+                         feet=False, backdrop="101010", bezel="FF0000")):
         answer = answer_to(size=[96, 64], **changes)
         parts = json.loads(output.read_text())["bodies"][0]["childs"]
         check(same_as_library(shown, **changes) and sum(answer["parts"].values()) == len(parts) and answer["packet"] <= answer["limit"]

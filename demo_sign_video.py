@@ -120,6 +120,8 @@ def command_line():
                         help="put the logic behind the TV, one part per block, instead of all of it in one block")
     parser.add_argument("--no-switch", action="store_false", dest="switch",
                         help="leave out the Switch: connect something else to the gate under the TV")
+    parser.add_argument("--no-feet", action="store_false", dest="feet",
+                        help="leave out the feet, for a TV that goes on a wall or on something else")
     return parser
 
 
@@ -303,7 +305,8 @@ def main():
                 colors=args.colors or (None if args.solid and args.gray == 2 else GRAYS[:args.gray]), gamma=args.gamma,
                 black=args.black, dither=args.dither, invert=args.invert, solid=args.solid, steady=steady)
             bp = Blueprint()
-            tv = sign_video(bp, frames, pos=None, frame_ticks=ticks, switch=args.switch, doglitchweld=not args.spread)
+            tv = sign_video(bp, frames, pos=None, frame_ticks=ticks, switch=args.switch, feet=args.feet,
+                            doglitchweld=not args.spread)
             rows, cols = frames[0].fills.shape
             width, height = frames[0].blocks
             tv.different = len({id(frame) for frame in frames})

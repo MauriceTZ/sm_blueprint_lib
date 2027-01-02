@@ -10,7 +10,7 @@ but `enable`, the gate that makes it play: it hangs under that side, with its Sw
 
 A part that is inside of a block doesn't hold to it, only to what touches one of its faces. Seen in game: with nothing
 behind, the logic jumps out of the TV when the lift is taken away or takes it again. So the TV has a back, one more
-layer of blocks, and all that is inside rests on it.
+layer of blocks, and all that is inside rests on it. And as `enable` alone wouldn't hold it up, it has two feet.
 
 What a TV costs. Its text has to fit in the packet that places it (MAX_PACKET), and its signs slow the game down, all of
 them, as each one runs its script all the time, even while it is off (SMOOTH_SIGNS). More frames, more colors and more
@@ -46,7 +46,7 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
                duration: float | None = None, max_frames: int | None = None, colors=None, gamma: float = _EYE,
                black: float = _BLACK, dither: bool = True, invert: bool = False, solid: bool | None = None,
                steady: float = _STEADY, backdrop: str = "000000", bezel: str = "1B262D", loop: bool = True,
-               switch: bool = True, doglitchweld: bool = True) -> SignAnimation:
+               switch: bool = True, feet: bool = True, doglitchweld: bool = True) -> SignAnimation:
     """A TV that plays a GIF or a video. With 64 cols it is 12 blocks wide, or 11 if its pixels are solid.
 
     source: a GIF, WebP or APNG (a path or a PIL image, needs Pillow), a video (a path, needs PyAV: pip install av), a
@@ -65,6 +65,7 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     backdrop, bezel: the colors of the screen and of what goes around it.
     loop: start over after the last frame; else play once each time `enable` turns on.
     switch: also make a Switch on the front of `enable`, wired to it. Anything else can drive it too.
+    feet: also make two feet under it, so that it stands on its own without the lift.
     doglitchweld: if not, the logic goes in rows behind the TV.
     Returns the SignAnimation, with the blocks of the TV in `screen`."""
     if isinstance(source, (list, tuple)) and source and all(isinstance(frame, PixelPicture) for frame in source):
@@ -87,6 +88,10 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
               PlasticBlock((x, y - 2, bottom), bezel, (wide, 2, 1)),
               PlasticBlock((x, y - 2, z + tall), bezel, (wide, 2, 1)),
               PlasticBlock((left, y, bottom), bezel, (wide + 4, 1, tall + 2))]
+    if feet:
+        # At both ends, as high as `enable`. They stick out more the taller it is
+        out = tall // 10
+        screen += [PlasticBlock((end, y - 2 - out, bottom - 1), bezel, (1, 3 + 2 * out, 1)) for end in (left, x + wide)]
     # The signs take 4 blocks of height between their 3 spots: as much as the smallest bezel
     signs = Pos(left, y, z + tall // 2 - 1)
     offset = wide / 2 + 1.5, z + tall / 2 - (signs.z + 1)
