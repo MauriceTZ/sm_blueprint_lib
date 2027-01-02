@@ -44,6 +44,8 @@ a { color: var(--active) }
   background: var(--orange);
   color: #000;
 }
+.back { display: inline-block; margin-bottom: 1rem }
+.back::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .5rem; border: solid; border-width: 0 0 2px 2px; rotate: 45deg; translate: 0 -.1rem }
 .lead { max-width: 44rem; margin: .75rem 0 1.75rem; font-size: 1.1875rem; line-height: 1.4 }
 
 .display {
@@ -65,9 +67,39 @@ a { color: var(--active) }
   color: var(--blue);
   font: inherit;
 }
+/* The one of the menu */
+nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24ch, 100%), 1fr)); gap: calc(4 * var(--dot)) }
+nav a { padding: calc(4 * var(--dot)); text-align: center; text-decoration: none; outline-offset: 0 }
+nav a:is(:hover, :focus-visible) { background: var(--lit); color: var(--blue) }
+nav canvas { display: block; width: 100%; height: calc(26 * var(--dot)); margin-bottom: calc(4 * var(--dot)) }
+.device nav a { font-weight: 400 }
+
+/* The one of the videos is a TV, with the text over its black screen */
+.tv { --blue: #000; --lit: #f4f4f4 }
+#view {
+  position: relative;
+  width: min(100%, 27rem * var(--ratio));
+  aspect-ratio: var(--ratio);
+  margin: 0 auto;
+}
+#view > :not(button) { display: block; width: 100%; height: 100% }
+#pause { position: absolute; right: 0; bottom: 0; padding: 0 calc(2 * var(--dot)); border: 0; border-radius: 0; background: var(--lit); color: var(--blue); font: inherit }
+@media (hover: hover) { #view:not(:hover, :focus-within) #pause { opacity: 0 } }
+#view canvas { image-rendering: pixelated }
+.converting #pause { display: none }
+.converting #view::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(2 * var(--dot));
+  background: var(--lit);
+  animation: scan 3s linear infinite;
+}
+@keyframes scan { to { top: calc(100% - 2 * var(--dot)) } }
+
 #title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #empty { padding: calc(20 * var(--dot)) 0; text-align: center }
-#instruments + p { margin-top: calc(3 * var(--dot)) }
+.display > p:last-child { margin-top: calc(3 * var(--dot)) }
 
 #instruments { list-style: none }
 #instruments label {
@@ -112,6 +144,7 @@ a { color: var(--active) }
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.25rem }
 .device :focus-visible { outline-color: var(--blue) }
+.tv :focus-visible { outline-color: var(--lit) }
 button {
   padding: .625rem 1.25rem;
   border: 2px solid;
@@ -123,8 +156,9 @@ button {
 }
 button.main { border-color: #000; background: #000; color: #fff }
 button:disabled { opacity: .5; cursor: default }
-.device a { padding: .625rem; color: inherit; font-weight: 600 }
-.device button:not(.main, :disabled):hover { background: rgb(0 0 0 / .1) }
+.device a { color: inherit; font-weight: 600 }
+#next { padding: .625rem }
+.controls button:not(.main, :disabled):hover { background: rgb(0 0 0 / .1) }
 .device button.main:not(:disabled):hover { background: #2b2b2b }
 
 /* What is below: plain */
@@ -139,7 +173,7 @@ input { accent-color: var(--active) }
 .pair { display: flex; flex-wrap: wrap; gap: 1rem 2rem }
 .number { display: block; margin-bottom: 1rem; font-weight: 600 }
 .number span { display: block; font-weight: 400; color: var(--quiet) }
-input[type="number"] {
+input[type="number"], select {
   width: 5rem;
   padding: .375rem .5rem;
   border: 1px solid var(--line);
@@ -148,6 +182,9 @@ input[type="number"] {
   color: var(--ink);
   font: inherit;
 }
+select { width: auto }
+select option { background: var(--paper) }
+.range { display: flex !important; align-items: center; gap: .625rem }
 .colors label { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem }
 input[type="color"] { width: 3rem; height: 2rem; padding: 2px; border: 1px solid var(--line); border-radius: 4px; background: none }
 
@@ -175,5 +212,5 @@ footer p { max-width: 46rem; margin-bottom: .5rem }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .converting .strip::after { display: none }
+  .converting .strip::after, .converting #view::after { display: none }
 }

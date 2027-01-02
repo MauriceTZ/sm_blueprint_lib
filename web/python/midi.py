@@ -1,37 +1,15 @@
-"""The Python half of the page: it runs the library's own midi_converter inside the browser, with Pyodide.
-
-worker.js calls open_song(), convert() and pack(). They answer with JSON, and read and write files where they are told, so
-test_midi_page.py runs them with normal Python too. build.py puts this file next to the library's folder.
-"""
-import contextlib
-import io
+"""The Python half of the page that turns MIDI files into songs of Totebot heads (see shared.py)."""
 import json
-import os
 import sys
 import traceback
-import types
-import uuid
-import zipfile
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from mido.midifiles import meta
 
-# The library's own __init__ files import everything. With these empty packages in their place, only what the converter
-# uses is imported, so the page starts sooner and needs fewer packages.
-for name in ("sm_blueprint_lib", "sm_blueprint_lib.prebuilds"):
-    package = types.ModuleType(name)
-    package.__path__ = [os.path.join(os.path.dirname(os.path.abspath(__file__)), *name.split("."))]
-    sys.modules[name] = package
-# The parts keep their size in a vec3 for the preview, and nobody reads it here
-sys.modules["glm"] = types.ModuleType("glm")
-sys.modules["glm"].vec3 = lambda *size: size
-
+from shared import SITE, Problem, answer, packer, parts_of
 from sm_blueprint_lib.blueprint import Blueprint
 from sm_blueprint_lib.prebuilds.midi_converter import midi_converter, schedule_midi
 from sm_blueprint_lib.utils import MAX_PACKET, dump_string_from_blueprint, packet_size
-
-PAGE = "https://mauricetz.github.io/sm_blueprint_lib"
-DESCRIPTION = f"Press the button to play the song.\nConverted from a MIDI file with {PAGE}"
 
 
 class MetaSpec_key_signature(meta.MetaSpec_key_signature):
@@ -44,27 +22,7 @@ class MetaSpec_key_signature(meta.MetaSpec_key_signature):
 meta.add_meta_spec(MetaSpec_key_signature)
 
 
-class Problem(Exception):
-    """Something that the person can understand and solve."""
-
-
-def _answer(function):
-    """Makes `function` answer with JSON: what it returns, what the converter printed and, if it fails, why."""
-    def answer(*args):
-        log, result = io.StringIO(), {}
-        with contextlib.redirect_stdout(log):
-            try:
-                result = function(*args)
-            except Problem as problem:
-                result = {"problem": str(problem)}
-            except Exception:
-                result = {"problem": "The converter failed with this song, and it shouldn't.", "bug": True}
-                traceback.print_exc(file=log)
-        return json.dumps({**result, "log": log.getvalue()})
-    return answer
-
-
-@_answer
+@answer
 def open_song(path):
     """What a MIDI file has: its length and, for each channel, its instrument and its notes.
 
@@ -108,7 +66,7 @@ def open_song(path):
                           "notes": sorted(notes[channel])} for channel in schedule.channels]}
 
 
-@_answer
+@answer
 def convert(path, options, output):
     """Convert the MIDI file and leave the blueprint (JSON) in `output`. options: the ones of midi_converter(), as JSON."""
     options = json.loads(options)
@@ -123,21 +81,8 @@ def convert(path, options, output):
     text = dump_string_from_blueprint(blueprint)
     with open(output, "w") as file:
         file.write(text)
-    return {"parts": Counter(type(part).__name__ for part in blueprint.all_parts()),
-            "packet": packet_size(text), "limit": MAX_PACKET,
+    return {"parts": parts_of(blueprint), "packet": packet_size(text), "limit": MAX_PACKET,
             "seconds": player.schedule.length_seconds / options.get("speed", 1)}
 
 
-@_answer
-def pack(blueprint, name, icon, output):
-    """Leave in `output` a .zip with the blueprint's folder, as the game keeps them. icon: a PNG file.
-
-    The same name always gets the same folder. The game only finds new folders when it starts, but it reads the blueprint
-    every time it places it, so a song that is converted again replaces the one before without restarting the game."""
-    folder = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{PAGE}/{name}"))
-    description = {"description": DESCRIPTION, "localId": folder, "name": name, "type": "Blueprint", "version": 0}
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as file:
-        file.write(blueprint, f"{folder}/blueprint.json")
-        file.write(icon, f"{folder}/icon.png")
-        file.writestr(f"{folder}/description.json", json.dumps(description, indent=4))
-    return {"folder": folder}
+pack = packer(f"Press the button to play the song.\nConverted from a MIDI file with {SITE}/midi")

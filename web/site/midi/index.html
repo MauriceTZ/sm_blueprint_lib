@@ -8,13 +8,14 @@
   <meta property="og:title" content="MIDI to Scrap Mechanic">
   <meta property="og:description" content="Turn a MIDI file into a Scrap Mechanic blueprint that plays the song with Totebot heads. It runs in your browser, with nothing to install.">
   <meta name="theme-color" content="#df7f01">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2'/%3E%3Cpath fill='%231230c8' d='M2 2h12v12H2z'/%3E%3Cpath fill='%23eaf1ff' d='M4 9h3v2H4zM7 7h3v2H7zM10 4h3v2h-3z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v={version}">
+  <link rel="icon" href="../icon.svg">
+  <link rel="stylesheet" href="../style.css?v={version}">
   <script type="module" src="page.js?v={version}"></script>
 </head>
 <body>
 <main>
   <section class="device">
+    <a class="back" href="../">All the converters</a>
     <h1>MIDI to Scrap Mechanic</h1>
     <p class="lead">Turn a MIDI file into a blueprint that plays the song with Totebot heads. It all happens in your browser, so the file isn't uploaded anywhere.</p>
 
@@ -76,34 +77,7 @@
     </form>
   </section>
 
-  <section id="install">
-    <h2>How to put it in your game</h2>
-    <ol>
-      <li><span id="windows">Press Windows + R, paste this and press Enter:</span><span id="linux" hidden>Open this folder, if Steam is in its usual place:</span>
-        <span class="path"><code id="path">%AppData%\Axolot Games\Scrap Mechanic\User</code> <button type="button" id="copy">Copy</button></span></li>
-      <li>Open the folder that starts with <code>User_</code>, and then <code>Blueprints</code>.</li>
-    </ol>
-    <div class="ways">
-      <div>
-        <h3>If the game is closed</h3>
-        <ol start="3">
-          <li>Open the .zip that you downloaded and drag the folder inside it to <code>Blueprints</code>.</li>
-          <li>Start the game, choose the song at the Lift, place it and press its button.</li>
-        </ol>
-        <p>If you convert it again with the same name, its folder replaces this one, even with the game open.</p>
-      </div>
-      <div>
-        <h3>If the game is open</h3>
-        <p>It won't see new folders until it starts again, so put the song in a blueprint that it already has.</p>
-        <ol start="3">
-          <li>In the game, save a single block from the Lift as a blueprint. The song will keep the name that you give it.</li>
-          <li>In <code>Blueprints</code>, sort the folders by date and open the newest one, which is that blueprint.</li>
-          <li>Open the .zip and its folder, drag <code>blueprint.json</code> and <code>icon.png</code> there and replace the ones it has. Leave out <code>description.json</code>, because it has the id of another folder.</li>
-          <li>Choose that blueprint at the Lift, place it and press its button. For the next song, just replace the two files again.</li>
-        </ol>
-      </div>
-    </div>
-  </section>
+  {install}
 
   <details id="details" hidden>
     <summary>Conversion log</summary>
@@ -111,9 +85,6 @@
   </details>
 </main>
 
-<footer>
-  <p>This page runs <a href="https://github.com/MauriceTZ/sm_blueprint_lib">sm_blueprint_lib</a>, version {version}. If a song fails, <a href="https://github.com/MauriceTZ/sm_blueprint_lib/issues">report it</a>.</p>
-  <p>Not made by Axolot Games, the authors of Scrap Mechanic. The font of the screen is “5x8 LCD HD44780U A02” by vader381, based on “LCD Dot Matrix Condensed” by Håvar Henriksen, slightly modified, under <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</p>
-</footer>
+{footer}
 </body>
 </html>

@@ -1,0 +1,28 @@
+<section id="install">
+    <h2>How to put it in your game</h2>
+    <ol>
+      <li><span id="windows">Press Windows + R, paste this and press Enter:</span><span id="linux" hidden>Open this folder, if Steam is in its usual place:</span>
+        <span class="path"><code id="path">%AppData%\Axolot Games\Scrap Mechanic\User</code> <button type="button" id="copy">Copy</button></span></li>
+      <li>Open the folder that starts with <code>User_</code>, and then <code>Blueprints</code>.</li>
+    </ol>
+    <div class="ways">
+      <div>
+        <h3>If the game is closed</h3>
+        <ol start="3">
+          <li>Open the .zip that you downloaded and drag the folder inside it to <code>Blueprints</code>.</li>
+          <li>Start the game, choose the {thing} at the Lift, place it and {play}.</li>
+        </ol>
+        <p>If you convert it again with the same name, its folder replaces this one, even with the game open.</p>
+      </div>
+      <div>
+        <h3>If the game is open</h3>
+        <p>It won't see new folders until it starts again, so put the {thing} in a blueprint that it already has.</p>
+        <ol start="3">
+          <li>In the game, save a single block from the Lift as a blueprint. The {thing} will keep the name that you give it.</li>
+          <li>In <code>Blueprints</code>, sort the folders by date and open the newest one, which is that blueprint.</li>
+          <li>Open the .zip and its folder, drag <code>blueprint.json</code> and <code>icon.png</code> there and replace the ones it has. Leave out <code>description.json</code>, because it has the id of another folder.</li>
+          <li>Choose that blueprint at the Lift, place it and {play}. For the next {thing}, just replace the two files again.</li>
+        </ol>
+      </div>
+    </div>
+  </section>

@@ -238,6 +238,18 @@ def _open(image):
     return image if isinstance(image, Image.Image) else Image.open(image)
 
 
+def _flat(img, invert=False):
+    """A picture in RGB, turned the way its camera says. What is transparent is black, or white
+    if it is going to be inverted, so that it is left blank."""
+    Image = _pil()
+    from PIL import ImageOps
+    img = ImageOps.exif_transpose(img)
+    if img.has_transparency_data:
+        back = Image.new("RGBA", img.size, "white" if invert else "black")
+        img = Image.alpha_composite(back, img.convert("RGBA"))
+    return img.convert("RGB")
+
+
 def _size(img, cols, rows, aspect=CELL_ASPECT):
     """(cols, rows) of a picture; None keeps its proportions, with cells `aspect` times as tall as they are wide."""
     if rows is None:
@@ -249,9 +261,10 @@ def image_to_grid(image, cols: int, rows: int | None = None, *, ramp: str = GRID
                   invert: bool = False, gamma: float = 1.0, black: float = _BLACK) -> str:
     """A picture (a path or a PIL image) as grid text, `cols` cells wide. `rows` keeps the
     picture's proportions when left out. Bright pixels get dense characters; use invert=True
-    for dark drawings on a light background. Cells darker than `black` (0-1) are left blank."""
+    for dark drawings on a light background. Cells darker than `black` (0-1) are left blank,
+    and so is what is transparent."""
     Image = _pil()
-    img = _open(image).convert("L")
+    img = _flat(_open(image), invert).convert("L")
     cols, rows = _size(img, cols, rows)
     return _gray_grid(img.resize((cols, rows), Image.Resampling.BOX), ramp, invert, gamma, black)
 
@@ -335,32 +348,40 @@ def image_to_color_layers(image, cols: int, rows: int | None = None, *, colors=6
     """A color picture as layers for signs in one spot: [(grid text, hex color), ...], one per
     color. `colors` is how many colors to pick from the picture, or a list of hex colors to use.
     Each cell goes to the layer of its nearest color; its brightness picks the character. Cells
-    darker than `black` (0-1, by their brightest channel) are left blank, and black is never
-    one of the colors (it is dropped from a given list). Use align_grid (or sign_animation) to
-    make the layers line up."""
+    darker than `black` (0-1, by their brightest channel) are left blank, and so is what is
+    transparent. Black is never one of the colors (it is dropped from a given list). Use
+    align_grid (or sign_animation) to make the layers line up."""
     Image = _pil()
-    img = _open(image).convert("RGB")
+    img = _flat(_open(image))
     cols, rows = _size(img, cols, rows)
     small = img.resize((cols, rows), Image.Resampling.BOX)
     return _layers(small, _palette([small], colors, ramp, black), ramp, black)
 
 
-def _small(img, cols, rows, aspect):
+def _small(img, cols, rows, aspect, invert=False):
     """A picture at grid size, in color."""
-    rgb = _open(img).convert("RGB")
+    rgb = _flat(_open(img), invert)
     return rgb.resize(_size(rgb, cols, rows, aspect), _pil().Resampling.BOX)
 
 
-def _picture_frames(img, cols, rows, aspect):
-    """Frames of an animated picture at grid size: ([(start seconds, image)], length seconds)."""
-    Image = _pil()
+def _timed(img):
+    """The frames of a picture and the seconds that each one lasts, as browsers show them."""
     from PIL import ImageSequence
+    # The other pictures of an MPO (a photo of some phones) aren't an animation: they are for 3D or HDR
+    for frame in [img] if img.format == "MPO" else ImageSequence.Iterator(img):
+        frame.load()  # a WebP only knows how long a frame lasts then
+        ms = frame.info.get("duration") or 0
+        yield frame, ms / 1000 if ms > 10 else 0.1
+
+
+def _picture_frames(img, cols, rows, aspect, invert=False):
+    """Frames of an animated picture at grid size: ([(start seconds, image)], length seconds)."""
     frames, t, size = [], 0.0, None
-    for frame in ImageSequence.Iterator(img):
-        rgb = frame.convert("RGB")
+    for frame, seconds in _timed(img):
+        rgb = _flat(frame, invert)
         size = size or _size(rgb, cols, rows, aspect)
-        frames.append((t, rgb.resize(size, Image.Resampling.BOX)))
-        t += (frame.info.get("duration") or 100) / 1000
+        frames.append((t, rgb.resize(size, _pil().Resampling.BOX)))
+        t += seconds
     return frames, t
 
 
@@ -386,18 +407,19 @@ def _video_frames(path, cols, rows, aspect):
     return [(t - first, img) for t, img in frames], frames[-1][0] - first + 1 / rate
 
 
-def _sampled(source, cols, rows, aspect, frame_ticks, start, duration, max_frames):
+def _sampled(source, cols, rows, aspect, frame_ticks, start, duration, max_frames, invert=False):
     """What an animation shows every `frame_ticks` ticks: (its pictures at grid size, by number; the number of the one
     that each frame shows; frame_ticks). source: as in animation_to_grid, or a list of pictures, one per frame."""
     _pil()
     from PIL import UnidentifiedImageError
     if isinstance(source, (list, tuple)):
         frame_ticks = frame_ticks or 4
-        timeline = [(k * frame_ticks / 40, _small(img, cols, rows, aspect)) for k, img in enumerate(source)]
+        small = {id(img): _small(img, cols, rows, aspect, invert) for img in source}
+        timeline = [(k * frame_ticks / 40, small[id(img)]) for k, img in enumerate(source)]
         length = len(timeline) * frame_ticks / 40
     else:
         try:
-            timeline, length = _picture_frames(_open(source), cols, rows, aspect)
+            timeline, length = _picture_frames(_open(source), cols, rows, aspect, invert)
         except UnidentifiedImageError:
             timeline, length = _video_frames(source, cols, rows, aspect)
     starts = [t for t, _ in timeline]
@@ -405,6 +427,8 @@ def _sampled(source, cols, rows, aspect, frame_ticks, start, duration, max_frame
         steps = sorted(b - a for a, b in zip(starts, starts[1:] + [length]) if b > a)
         typical = steps[len(steps) // 2] if steps else 0.1
         frame_ticks = max(1, math.ceil(typical * 40 - 1e-6))
+    if len(timeline) == 1:
+        length = frame_ticks / 40  # it doesn't move, so one frame is enough
     end = length if duration is None else min(length, start + duration)
     picks = []
     while max_frames is None or len(picks) < max_frames:
@@ -414,6 +438,8 @@ def _sampled(source, cols, rows, aspect, frame_ticks, start, duration, max_frame
         picks.append(max(0, bisect_right(starts, t + 1e-9) - 1))  # the frame showing at time t
     if not picks:
         raise ValueError(f"nothing to show between {start} s and {end} s")
+    first = {}  # a picture that is several times in a list is a frame that repeats
+    picks = [first.setdefault(id(timeline[i][1]), i) for i in picks]
     return {i: timeline[i][1] for i in sorted(set(picks))}, picks, frame_ticks
 
 
@@ -434,7 +460,8 @@ def animation_to_grid(source, cols: int, rows: int | None = None, *, frame_ticks
     Frames are grid texts, or lists of color layers if `colors` is given (one palette for all).
     Cells darker than `black` (0-1) are left blank, as in image_to_grid and image_to_color_layers.
     start, duration: the part to use, in seconds. max_frames: stop after that many frames."""
-    pictures, picks, frame_ticks = _sampled(source, cols, rows, CELL_ASPECT, frame_ticks, start, duration, max_frames)
+    pictures, picks, frame_ticks = _sampled(source, cols, rows, CELL_ASPECT, frame_ticks, start, duration, max_frames,
+                                            invert)
     if colors is None:
         texts = {i: _gray_grid(img, ramp, invert, black=black) for i, img in pictures.items()}
     else:
