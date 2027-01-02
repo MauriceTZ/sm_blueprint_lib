@@ -9,10 +9,14 @@ The blueprints are saved into Scrap Mechanic's blueprint folder (found through S
 overwritten. If the folder can't be found, they are written to json files instead. Pictures need Pillow, and videos
 PyAV too: pip install pillow av
 
-How large a video can be: the game sends a blueprint in one packet to place it, and doesn't place it if that takes more
-than 512 KB. The lift stays empty, and only the console of the game started with -dev says why: "Sending packet is too
-large". So this looks for the least --steady with which yours fits: more of it leaves still what barely moves and gives
-each part of the picture fewer colors. It prints how much of the packet it takes, the same number as the console.
+How large a video can be depends on two limits:
+- The game sends a blueprint in one packet to place it, and doesn't place it if that takes more than 512 KB. The lift
+  stays empty, and only the console of the game started with -dev says why: "Sending packet is too large".
+- All the signs slow the game down, even the ones that are off. On a PC where the game draws 165 frames per second
+  without them, 2462 signs leave 85 and 4957 leave 28. So a video gets up to 2000, or what --signs says.
+This looks for the least --steady with which yours stays under both: more of it leaves still what barely moves and gives
+each part of the picture fewer colors. It prints how many signs it has and how much of the packet it takes, the same
+number as the console.
 
 Each TV has a Switch under its left side: on plays in a loop, off stops at the end of the loop (wait for it to stop
 before turning it on again). The first time the game loads a blueprint, its gates don't start working all at once:
@@ -86,9 +90,8 @@ def command_line():
                              "FF0000,00FF00,0000FF. More of them take a bit more of the packet")
     parser.add_argument("--solid", action=argparse.BooleanOptionalAction,
                         help="draw all the pixels full, the dark ones in a dark color, instead of thinner ones of a "
-                             "brighter color. It looks better and takes more signs. For a gray picture, with 8 grays, "
-                             "or only black and white with --gray 1 (default: only if the colors are picked from the "
-                             "picture)")
+                             "brighter color. It looks better. For a gray picture, with 8 grays, or only black and "
+                             "white with --gray 1 (default: only if the colors are picked from the picture)")
     parser.add_argument("--start", type=float, default=0, metavar="SECONDS", help="where to start in the video")
     parser.add_argument("--seconds", type=float, metavar="SECONDS", help="how much of it to use (default: all)")
     parser.add_argument("--ticks", type=int, metavar="N",
@@ -101,7 +104,11 @@ def command_line():
     parser.add_argument("--steady", type=float, metavar="V",
                         help="how much error is worth not drawing a part of the picture again, from 0 to 1: more "
                              "makes the blueprint smaller, but what barely moves stays still and there are fewer "
-                             f"colors in each part (default: the least that the game can place, from {_STEADY} on)")
+                             f"colors in each part (default: the least that fits, from {_STEADY} on)")
+    parser.add_argument("--signs", type=int, default=SMOOTH_SIGNS, metavar="N",
+                        help="the most signs that it can have. All of them slow the game down, even the ones that are "
+                             "off: where it draws 165 frames per second, 2462 signs left 85 and 4957 left 28. More of "
+                             "them make it sharper (default: %(default)s; 0: as many as it takes)")
     parser.add_argument("--no-dither", action="store_false", dest="dither",
                         help="use the nearest fill for each pixel instead of mixing two; better for flat drawings "
                              "(solid pixels never mix)")
@@ -199,16 +206,23 @@ def describe(name, bp, tv):
           f"{sum(map(len, texts)):,} characters, up to {max(map(len, texts), default=0):,} in one")
 
 
-def check_size(size, tv, args):
-    """Prints how much of the packet a blueprint takes, and what to change if it is too much."""
+def check_cost(size, tv, args):
+    """Prints how much of the packet a blueprint takes, and what to change if that or its signs are too much."""
+    signs = len({id(sign) for frame in tv.frames for sign in frame})
     print(f"  it takes {math.ceil(size / 1024)} KB to place it, and the game takes up to {MAX_PACKET // 1024}")
     if size > MAX_PACKET:
-        room = 0.95 * MAX_PACKET / size
-        seconds = len(tv.frames) * tv.frame_ticks / 40
-        print("  TOO BIG: the lift will stay empty. " + ("Leave out --steady, or try" if args.steady else "Try"),
-              "one of these:")
-        print(f"    --cols {math.floor(args.cols * room ** 0.6)}, --seconds {math.floor(10 * seconds * room) / 10} or "
-              f"--ticks {math.ceil(tv.frame_ticks / room)}")
+        print("  TOO BIG: the lift will stay empty")
+    if args.signs and signs > args.signs:
+        print(f"  TOO MANY SIGNS: the most was {args.signs}, and the game will go slower")
+    if size > MAX_PACKET or args.signs and signs > args.signs:
+        # How much each option has to change: tried on 4 videos, it is enough nearly always
+        packet_room = min(0.95 * MAX_PACKET / size, 1)
+        signs_room = min(0.95 * args.signs / signs, 1) if args.signs else 1
+        room, seconds = min(packet_room, signs_room), len(tv.frames) * tv.frame_ticks / 40
+        print("  " + ("Leave out --steady, or try" if args.steady else "Try"), "one of these:",
+              f"--cols {math.floor(args.cols * min(packet_room ** 0.7, signs_room ** 1.1))},",
+              f"--seconds {math.floor(10 * seconds * room ** 1.2) / 10} or",
+              f"--ticks {math.ceil(40 * seconds / tv.different / room ** 1.6)}")
 
 
 # ---------------------------------------------------------------------------
@@ -289,20 +303,25 @@ def main():
             tv = sign_video(bp, frames, pos=None, frame_ticks=ticks, switch=args.switch, doglitchweld=not args.spread)
             rows, cols = frames[0].fills.shape
             width, height = frames[0].blocks
-            tv.about = (f"{args.file}: {len(frames)} frames, {len({id(frame) for frame in frames})} different, of "
-                        f"{cols}x{rows} pixels ({width:.1f} x {height:.1f} blocks)")
+            tv.different = len({id(frame) for frame in frames})
+            tv.about = (f"{args.file}: {len(frames)} frames, {tv.different} different, of {cols}x{rows} pixels "
+                        f"({width:.1f} x {height:.1f} blocks)")
             return bp, tv
 
-        def report(steady, size):
-            print(f"  with --steady {steady:.3f} it takes {math.ceil(size / 1024)} KB of the {MAX_PACKET // 1024} that "
-                  f"the game can place, looking for another one...")
+        def report(steady, size, signs):
+            print(f"  with --steady {steady:.3f} it has {signs} signs and takes {math.ceil(size / 1024)} KB, looking "
+                  f"for another one...")
 
-        bp, tv, size, steady = fit_steady(build, args.steady, report=report)
+        bp, tv, size, signs, steady = fit_steady(build, args.steady, signs=args.signs or None, report=report)
         print(f"{tv.about}, with --steady {steady:.3f}")
+        if not args.steady and steady > 2 * _STEADY and size / MAX_PACKET < signs / (args.signs or math.inf) <= 1:
+            print(f"  it needs that much to have up to {args.signs} signs: with more of them (--signs) it is sharper, "
+                  f"and the game goes slower")
         blueprints = [("Sign video", bp, tv, size, args.file)]
     else:
         if len(sys.argv) > 1:
             print("(the options are for a file: this builds the tests as they are)")
+            args = command_line().parse_args([])
         card, video = Blueprint(), Blueprint()
         frames, ticks = animation_to_pixels([crossing(k / 40) for k in range(40)], 72, frame_ticks=3)
         tvs = sign_video(card, [test_card()], pos=None), sign_video(video, frames, pos=None, frame_ticks=ticks)
@@ -310,7 +329,7 @@ def main():
                       ("Sign video test", video, tvs[1], packet_size(video), "ball")]
     for name, bp, tv, size, label in blueprints:
         describe(name, bp, tv)
-        check_size(size, tv, args)
+        check_cost(size, tv, args)
         check_signs(tv)
         check_loop(bp, tv, label)
         save(name, bp)

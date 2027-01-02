@@ -7,20 +7,33 @@ one over another, are inside the left side of the bezel, and blanks at the start
 screen. That side is 3 blocks wide to fit them, and the bezel sticks out a block from the screen because the bodies
 would show through a block that isn't deeper than they are. The logic is glitch-welded in there too (doglitchweld), all
 but `enable`, the gate that makes it play: it hangs under that side, with its Switch on the front.
+
+What a TV costs. Its text has to fit in the packet that places it (MAX_PACKET), and its signs slow the game down, all of
+them, as each one runs its script all the time, even while it is off (SMOOTH_SIGNS). More frames, more colors and more
+pixels take more of both, and fit_steady finds the sharpest TV that stays under the two limits.
 """
 import math
 
 from ..blocks import PlasticBlock
 from ..blueprint import Blueprint
+from ..constants import SHAPEID
 from ..parts import Switch
 from ..pos import *
 from ..sign_grid import _BLACK
 from ..sign_pixels import _EYE, _STEADY, PixelPicture, animation_to_pixels, shared_layers
-from ..utils import MAX_PACKET, _mounted, _old_connect, packet_size
+from ..utils import MAX_PACKET, _mounted, _old_connect, dump_string_from_blueprint, packet_size
 from .sign_animation import SignAnimation, sign_animation
 
-__all__ = ["sign_video", "fit_steady"]
+__all__ = ["sign_video", "fit_steady", "SMOOTH_SIGNS"]
 
+# The signs that a TV can have for the game to run well. The script of every sign looks at its wire, its color and its
+# text in each step of the game's logic, 40 per second, whether it is on or off, seen or not, and nothing in a blueprint
+# changes that: only how many there are counts. Measured with TVs of 96x64 pixels, on a PC where the game draws 165
+# frames per second without them: 2462 signs leave 85, and 4957 leave 28, or 40 while they are all off. So each one
+# takes about 3.8 us of a step. 2000 of them take 8 ms and leave about 100 frames per second, by those numbers; steps
+# longer than a frame show as stuttering
+SMOOTH_SIGNS = 2000
+_DIGITAL_SIGNS = SHAPEID.Small_Digital_Sign, SHAPEID.Medium_Digital_Sign, SHAPEID.Large_Digital_Sign
 _MARGIN = 0.15  # blocks of black around the picture, at least
 _MOST_STEADY = 0.25  # where fit_steady() gives up: the parts of the picture are too visible
 
@@ -43,7 +56,8 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     colors, gamma, black, dither, invert, solid: as in image_to_pixels. By default, white and dark gray; with
         colors=["FFFFFF"], only white, shadows are worse, but it takes 60% of the text. colors=32 is in color.
     steady: how much error is worth not drawing a part of the picture again, 0-1 (see animation_to_pixels). More makes a
-        smaller blueprint: check with packet_size(bp) that the game can place it, or find the least one with fit_steady.
+        smaller blueprint with fewer signs: the game doesn't place it if packet_size(bp) is over MAX_PACKET, and it
+        slows down with more signs than SMOOTH_SIGNS. fit_steady finds the least one for both.
     backdrop, bezel: the colors of the screen and of what goes around it.
     loop: start over after the last frame; else play once each time `enable` turns on.
     switch: also make a Switch on the front of `enable`, wired to it. Anything else can drive it too.
@@ -84,28 +98,43 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     return animation
 
 
-def fit_steady(build, steady: float | None = None, limit: int = MAX_PACKET, report=None) -> tuple:
+def fit_steady(build, steady: float | None = None, limit: int = MAX_PACKET, signs: int | None = None,
+               report=None) -> tuple:
     """The sharpest TV that the game can place: the one with the least `steady` that takes up to `limit` bytes of its
-    packet (see packet_size), or close to it.
+    packet (see packet_size) and has up to `signs` signs, or close to it.
 
     build: makes the TV with a `steady`: build(steady) returns (its Blueprint or its JSON, whatever else is needed).
     steady: use just this one, whatever it takes.
-    report: report(steady, size) is called after each try that isn't the last one.
-    Returns (the two things that build returned, the size of the packet, steady). The size is over the limit if not even
-    the most that it tries, 0.25, makes it fit."""
-    wanted, tried, last = steady or _STEADY, {}, bool(steady)
+    signs: the most signs that the blueprint can have, as all of them slow the game down: SMOOTH_SIGNS is a good number.
+        None: as many as it takes.
+    report: report(steady, size, signs) is called after each try that isn't the last one.
+    Returns (the two things that build returned, the size of the packet, its number of signs, steady). One of the two
+    numbers is over its limit if not even the most that it tries, 0.25, makes it fit."""
+    tried, last = {}, bool(steady)
+    steady = steady or _STEADY
     while True:
-        blueprint, rest = build(wanted)
-        tried[wanted] = size = packet_size(blueprint)
-        if last or size <= limit and (len(tried) == 1 or size > 0.93 * limit) \
-                or size > limit and wanted >= _MOST_STEADY:
-            return blueprint, rest, size, wanted
+        blueprint, rest = build(steady)
+        text = blueprint if isinstance(blueprint, str) else dump_string_from_blueprint(blueprint)
+        size, count = packet_size(text), sum(map(text.count, _DIGITAL_SIGNS))
+        # How much it takes of the limit that it is closest to, or that it goes over the most
+        tried[steady] = taken = max(size / limit, count / signs if signs else 0)
+        fits = min((value for value in tried if tried[value] <= 1), default=1)
+        if last or taken > 1 and steady >= _MOST_STEADY or taken <= 1 and (len(tried) == 1 or taken > 0.93):
+            return blueprint, rest, size, count, steady
+        # On logarithms it falls in a line, more or less: past the last two if none fits yet, or a usual one after the
+        # first try
+        a, b = (sorted(value for value in tried if value <= fits) * 2)[-2:]
+        slope = min(math.log(tried[b] / tried[a]) / math.log(b / a), -0.2) if a < b else -0.8
+        wanted = b * (0.97 / tried[b]) ** (1 / slope)
+        if fits < 1:
+            # Between the last one that takes too much and the first one that fits. It falls faster and faster, so a bit
+            # from that line to a straight one
+            wanted = (2 * wanted + a + (b - a) * (tried[a] - 0.97) / (tried[a] - tried[b])) / 3
+        wanted = min(math.ceil(1000 * wanted) / 1000, _MOST_STEADY)
+        if fits < 1 and (len(tried) == 7 or wanted in tried):  # enough: the best one so far
+            if fits == steady:
+                return blueprint, rest, size, count, steady
+            wanted, last = fits, True
         if report:
-            report(wanted, size)
-        # On logarithms the size falls in a line, more or less: through the last two, or the usual one from the first
-        (x0, y0), (x, y) = [(math.log(a), math.log(b / limit)) for a, b in [(1, 1), *tried.items()][-2:]]
-        slope = min((y - y0) / (x - x0), -0.2) if len(tried) > 1 else -0.65
-        wanted = min(math.ceil(1000 * math.exp(x + (math.log(0.97) - y) / slope)) / 1000, _MOST_STEADY)
-        fits = [value for value in tried if tried[value] <= limit]
-        if fits and (len(tried) == 5 or wanted in tried):  # enough: the best one so far
-            wanted, last = min(fits), True
+            report(steady, size, count)
+        steady = wanted

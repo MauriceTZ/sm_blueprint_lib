@@ -61,9 +61,9 @@ def convert(source, options, output, look):
 
     source: a GIF or another picture, or the frames of a video: RGBA, one after another.
     options (JSON): `size`, the width and height of those frames; `limit`, what the blueprint can take at most in the
-    packet of the game, in bytes; and the ones of sign_video()."""
+    packet of the game, in bytes; `signs`, how many Digital Signs it can have; and the ones of sign_video()."""
     options = json.loads(options)
-    size, limit = options.pop("size", None), options.pop("limit")
+    size, limit, most = options.pop("size", None), options.pop("limit"), options.pop("signs")
     cols, rows, ticks = (options.pop(name) for name in ("cols", "rows", "frame_ticks"))
     part = options.pop("start", 0), options.pop("duration", None)
     tv_options = {name: options.pop(name) for name in ("backdrop", "bezel", "loop", "switch", "doglitchweld")}
@@ -78,11 +78,11 @@ def convert(source, options, output, look):
         tv = sign_video(blueprint, frames, pos=None, frame_ticks=ticks, **tv_options)
         return dump_string_from_blueprint(blueprint), (blueprint, tv, frames)
 
-    def report(steady, taken):
-        print(f"with steady {steady:.3f} it takes {taken} bytes of the packet, and {limit} is the most")
+    def report(steady, packet, signs):
+        print(f"with steady {steady:.3f} it takes {packet} bytes and {signs} signs: the most are {limit} and {most}")
         tell("Making it fit in the game")
 
-    text, (blueprint, tv, frames), packet, steady = fit_steady(build, limit=limit, report=report)
+    text, (blueprint, tv, frames), packet, signs, steady = fit_steady(build, limit=limit, signs=most, report=report)
     with open(output, "w") as file:
         file.write(text)
     different = {id(frame): frame for frame in frames}
@@ -92,8 +92,8 @@ def convert(source, options, output, look):
     order = {frame: n for n, frame in enumerate(different)}
     left, right = tv.screen[1], tv.screen[2]  # of the bezel
     print(f"{len(frames)} frames of {ticks} ticks, {len(different)} different, of {cols}x{rows} pixels in "
-          f"{len(frames[0].colors)} colors, with steady {steady:.3f}: {packet} bytes of the packet")
-    return {"parts": parts_of(blueprint), "packet": packet, "limit": MAX_PACKET, "steady": steady,
+          f"{len(frames[0].colors)} colors, with steady {steady:.3f}: {packet} bytes of the packet and {signs} signs")
+    return {"parts": parts_of(blueprint), "packet": packet, "limit": MAX_PACKET, "signs": signs, "steady": steady,
             "blocks": [right.pos.x + right.bounds.x - left.pos.x, left.bounds.z],
             "order": [order[id(frame)] for frame in frames], "ticks": ticks}
 
