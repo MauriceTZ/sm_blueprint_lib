@@ -7,7 +7,8 @@ exactly when it should. It also checks:
 - compress=True: the circuit plays exactly its plan, and the plan stays within
   compress_max_error ticks of the uncompressed schedule;
 - with doglitchweld=False, that no two parts share a cell (except the stacked Totebot heads
-  of layered instruments, which are placed together on purpose).
+  of layered instruments, which are placed together on purpose);
+- that nothing falls off when the lift is taken away, whatever kinds of heads the song has.
 
 Run from the repository root:  python test_midi_simulation.py
 """
@@ -18,6 +19,7 @@ import os
 import random
 import tempfile
 from collections import defaultdict
+from itertools import product
 
 import glm
 from mido import Message, MetaMessage, MidiFile, MidiTrack
@@ -26,6 +28,7 @@ from src.sm_blueprint_lib import *
 from src.sm_blueprint_lib.bases.parts.basetotebotheadpart import BaseTotebotHeadPart
 from src.sm_blueprint_lib.prebuilds import midi_compression
 from src.sm_blueprint_lib.simulator import LogicSimulator
+from test_sign_character_screen import loose
 
 
 def played_events(player: MidiPlayer, bp: Blueprint, press_tick: int = 10):
@@ -101,8 +104,17 @@ def check_layout(bp: Blueprint, name: str) -> bool:
         print(f"  FAIL {name}: {len(clashes)} cells shared, e.g. {[type(p).__name__ for p in clashes[0]]}"
               f" at {clashes[0][0].pos}")
         return False
-    print(f"  OK   {name}: no overlapping parts, {size[0]}x{size[1]}x{size[2]} cells")
+    if not check_piece(bp, name):
+        return False
+    print(f"  OK   {name}: no overlapping parts, in one piece, {size[0]}x{size[1]}x{size[2]} cells")
     return True
+
+
+def check_piece(bp: Blueprint, name: str) -> bool:
+    fallen = loose(bp.bodies[0].childs)
+    if fallen:
+        print(f"  FAIL {name}: {len(fallen)} parts fall off without the lift, e.g. {type(fallen[0]).__name__} at {fallen[0].pos}")
+    return not fallen
 
 
 def convert(path: str, **options):
@@ -181,6 +193,30 @@ def run_cases(tmp: str) -> bool:
             ok = False
             continue
         ok &= check_circuit(player, bp, name)
+    return ok
+
+
+# The kinds of heads from the bottom of the stack to its top, with a channel and a note that play each one
+HEADS = ((TotebotHead_Percussion, 9, 36), (TotebotHead_Bass, 2, 40), (TotebotHead_SynthVoice, 5, 60), (TotebotHead_Blip, 14, 80))
+
+
+def run_head_cases(tmp: str) -> bool:
+    """Every mix of kinds of heads: the ones that a song doesn't have leave no gap, and nothing falls off without the lift."""
+    ok, path = True, os.path.join(tmp, "heads.mid")
+    for used in list(product((False, True), repeat=4))[1:]:
+        heads = [head for head, here in zip(HEADS, used) if here]
+        make_midi(path, [(beat * BEAT + 240 * off, Message("note_off" if off else "note_on", channel=channel, note=note, velocity=100))
+                         for beat in range(6) for _, channel, note in heads for off in (0, 1)])
+        for options in (dict(doglitchweld=True), dict(doglitchweld=False), dict(doglitchweld=False, compress=True)):
+            name = f"{' + '.join(kind.__name__[12:] for kind, *_ in heads)} {options}"
+            player, bp = convert(path, tryImitateInstruments=False, **options)
+            # One over another: in that order, or in the one of their channels
+            order = heads if options["doglitchweld"] else sorted(heads, key=lambda head: head[1])
+            levels = [{part.pos.z for part in bp.bodies[0].childs if isinstance(part, kind)} for kind, *_ in order]
+            if levels != [{2 * k} for k in range(len(heads))]:
+                print(f"  FAIL {name}: heads at {levels}")
+                ok = False
+            ok &= check_piece(bp, name) and (options["doglitchweld"] or check_layout(bp, name))
     return ok
 
 
@@ -268,6 +304,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         print("Hand-made cases:")
         results.append(run_cases(tmp))
+        print("Heads:")
+        results.append(run_head_cases(tmp))
         print("Compression:")
         results.append(run_compression_cases(tmp))
 
@@ -277,6 +315,7 @@ if __name__ == "__main__":
         for options in (dict(doglitchweld=True), dict(doglitchweld=False, dosustain=True)):
             player, bp = convert(path, **options)
             results.append(check_circuit(player, bp, f"{name} {options}"))
+            results.append(check_piece(bp, f"{name} {options}"))
         player, bp = convert(path, compress=True)
         results.append(check_circuit(player, bp, f"{name} compress=True", max_allowed_error=2))
         results.append(check_layout(bp, f"{name} compress=True layout"))

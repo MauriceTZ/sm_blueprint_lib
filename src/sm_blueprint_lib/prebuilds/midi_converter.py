@@ -7,6 +7,7 @@ from mido import MidiFile
 from mido.midifiles.tracks import _to_abstime
 
 from ..blueprint import Blueprint
+from ..blocks import PlasticBlock
 from ..parts import LogicGate, Timer, TotebotHead_Bass, TotebotHead_Blip, TotebotHead_SynthVoice, TotebotHead_Percussion, Button
 from ..utils import _old_connect
 from ..constants import TICKS_PER_SECOND
@@ -517,6 +518,14 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
         xors[chan] = [[LogicGate(((note-min_note) * 2 * (not doglitchweld) + 1, 1, chan * 2 * (not doglitchweld)), color, 2, xaxis=-2, zaxis=-1),
                        LogicGate(((note-min_note) * 2 * (not doglitchweld) + 1, 3, chan * 2 * (not doglitchweld)), "000000", 1, xaxis=-2, zaxis=-1)] for note in notes_per_channel[chan]]
 
+    # The heads are in levels: one for each kind, or for each channel if they are spread out. The ones that the song doesn't
+    # have leave no gap, as what is over it would hold to nothing, and fall once the lift is taken away
+    heads = [head for chan in channels for note in totebots[chan] for head in (note if isinstance(note, tuple) else [note])]
+    levels = sorted({head.pos.z for head in heads})
+    behind = [] if doglitchweld else [gate for chan in channels for gates in xors[chan] for gate in gates]
+    for part in heads + behind:
+        part.pos = Pos(part.pos.x, part.pos.y, 2 * levels.index(part.pos.z))
+
     for chan in channels:
         for i in range(len(notes_per_channel[chan])):
             _old_connect(xors[chan][i][0], totebots[chan][i])
@@ -590,7 +599,7 @@ def build_midi_player(bp: Blueprint, schedule: MidiSchedule, *,
     for chan in channels:
         for i in range(len(notes_per_channel[chan])):
             _old_connect(xors[chan][i][1:], xors[chan][i][0])
-    bp.add(totebots.values(), xors.values(), timers, entries, b, tick_gen)
+    bp.add(totebots.values(), xors.values(), timers, entries, b, tick_gen, layout.fill(2 * len(levels)))
 
     latches = {(chan, note): xors[chan][notes_to_index[chan][note]][0]
                for chan in channels for note in notes_per_channel[chan]}
@@ -617,25 +626,40 @@ class _TimerLayout:
 
     A Timer at pos (x, 2, z) fills cells (x, 1, z) and (x, 1, z + 1), so rows are 2 apart in z.
     With glitch welding (spread = False) everything goes to the origin, as before.
+
+    The plane is right behind the latches, which hold the heads. So blocks fill the places that
+    it has left: without them, the player would fall apart once the lift is taken away.
     """
 
     def __init__(self, width: int, spread: bool):
         self.width = max(width, 1)
         self.spread = spread
         self.slot = 0
+        self.blocks = []
 
     def start_chain(self, size: int):
-        """Start a new chain: on a new row if it would not fit in what is left of this one,
-        otherwise after a one-slot gap so chains are easy to tell apart."""
-        used = self.slot % self.width
-        if used and (used + 1 + size > self.width):
-            self.slot += self.width - used
-        elif used:
-            self.slot += 1
+        """Start a new chain: on a new row if it would not fit in what is left of this one. Two in
+        a row touch, and their colors tell them apart."""
+        if self.slot % self.width + size > self.width:
+            self.start_row()
 
     def start_row(self):
-        if self.slot % self.width:
-            self.slot += self.width - self.slot % self.width
+        if used := self.slot % self.width:
+            self._wall(used, 2 * (self.slot // self.width), 2)
+            self.slot += self.width - used
+
+    def fill(self, height: int):
+        """The blocks for the places without Timers, up to a height."""
+        self.start_row()
+        rows = self.slot // self.width
+        self._wall(0, 2 * rows, height - 2 * rows)
+        return self.blocks
+
+    def _wall(self, x: int, z: int, height: int):
+        """Blocks from x to the end of the plane, in pieces that aren't too long."""
+        if self.spread and height > 0:
+            self.blocks += [PlasticBlock((left, 1, z), "222222", (min(32, self.width - left), 1, height))
+                            for left in range(x, self.width, 32)]
 
     def next_pos(self):
         x, row = self.slot % self.width, self.slot // self.width
