@@ -8,6 +8,10 @@ screen. That side is 3 blocks wide to fit them, and the bezel sticks out a block
 would show through a block that isn't deeper than they are. The logic is glitch-welded in there too (doglitchweld), all
 but `enable`, the gate that makes it play: it hangs under that side, with its Switch on the front.
 
+A part that is inside of a block doesn't hold to it, only to what touches one of its faces. Seen in game: with nothing
+behind, the logic jumps out of the TV when the lift is taken away or takes it again. So the TV has a back, one more
+layer of blocks, and all that is inside rests on it.
+
 What a TV costs. Its text has to fit in the packet that places it (MAX_PACKET), and its signs slow the game down, all of
 them, as each one runs its script all the time, even while it is off (SMOOTH_SIGNS). More frames, more colors and more
 pixels take more of both, and fit_steady finds the sharpest TV that stays under the two limits.
@@ -75,19 +79,20 @@ def sign_video(bp: Blueprint, source, cols: int = 64, rows: int | None = None,
     # On the ground is `enable`, which hangs under the bezel
     pos = check_pos((2 + (wide - 1) // 2, 0, 1 + tall // 2) if pos is None else pos)
     x, y, z = pos.x + 1 - (wide - 1) // 2, pos.y, pos.z + 1 - tall // 2  # the lower left corner of the screen
-    # From the front: the bezel fills y - 2 and y - 1, and the screen, the signs and the logic, y - 1
+    # From the front: the bezel fills y - 2 and y - 1; the screen, the signs and the logic, y - 1; and the back, y
     left, bottom = x - 3, z - 1
     screen = [PlasticBlock((x, y - 1, z), backdrop, (wide, 1, tall)),
               PlasticBlock((left, y - 2, bottom), bezel, (3, 2, tall + 2)),
               PlasticBlock((x + wide, y - 2, bottom), bezel, (1, 2, tall + 2)),
               PlasticBlock((x, y - 2, bottom), bezel, (wide, 2, 1)),
-              PlasticBlock((x, y - 2, z + tall), bezel, (wide, 2, 1))]
+              PlasticBlock((x, y - 2, z + tall), bezel, (wide, 2, 1)),
+              PlasticBlock((left, y, bottom), bezel, (wide + 4, 1, tall + 2))]
     # The signs take 4 blocks of height between their 3 spots: as much as the smallest bezel
     signs = Pos(left, y, z + tall // 2 - 1)
     offset = wide / 2 + 1.5, z + tall / 2 - (signs.z + 1)
     animation = sign_animation(bp, shared_layers(frames, offset), signs, frame_ticks, loop=loop, switch=False,
                                doglitchweld=doglitchweld, enable_pos=(x - 2, y, bottom - 1),
-                               logic_pos=(x - 2, y, signs.z) if doglitchweld else (left, y + 1, bottom),
+                               logic_pos=(x - 2, y, signs.z) if doglitchweld else (left, y + 2, bottom),
                                logic_width=wide + 4)
     if switch:
         animation.switch = _mounted(Switch, animation.enable, "222222")

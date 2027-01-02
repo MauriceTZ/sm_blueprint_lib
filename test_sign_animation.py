@@ -5,9 +5,10 @@ Run from the repository root: python test_sign_animation.py
 import builtins
 import math
 from collections import Counter
+from itertools import product
 
 from src.sm_blueprint_lib import *
-from test_sign_character_screen import cells_of
+from test_sign_character_screen import cells_of, loose
 
 failures = []
 
@@ -174,17 +175,19 @@ def test_layout():
                 groups = [cells_of(sign)] + [cells_of(p) for p in reach] + ([pile] if weld else [cells_of(p) for p in rest])
                 filled = Counter(cell for group in groups for cell in group)
                 check(max(filled.values()) == 1, f"{label}: parts overlap")
+                check(not loose(anim.logic + [sign]), f"{label}: {loose(anim.logic + [sign])} fall off without the lift")
                 if not weld:
                     continue
                 check(not any((x, j, z) in filled for p in reach for x, y, z in cells_of(p) for j in range(y - 9, y)),
                       f"{label}: enable or its Switch has something in front")
-                seen, todo = set(), [next(iter(filled))]
-                while todo:
-                    x, y, z = cell = todo.pop()
-                    if cell in filled and cell not in seen:
-                        seen.add(cell)
-                        todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
-                check(len(seen) == len(filled), f"{label}: not in one piece")
+    # Rows with more gates than Timers, and with fewer: each part in its place, and all of them together
+    shared = [[(f"{k // 2 ** n}", color) for n, color in enumerate(("FF0000", "00FF00", "0000FF"))] for k in range(17)]
+    for frames, width, ticks in product((shared, [str(k) for k in range(30)]), (1, 2, 3, 8, 50), (1, 3)):
+        anim = sign_animation(Blueprint(), frames, frame_ticks=ticks, doglitchweld=False, logic_width=width, align=False)
+        label = f"{len(anim.logic)} parts in rows of {width}"
+        filled = Counter(cell for part in anim.logic for cell in cells_of(part))
+        check(max(filled.values()) == 1 and {x for x, _, _ in filled} <= set(range(width)), f"{label}: parts out of place")
+        check(anim.enable.pos == Pos(0, 1, 0) and not loose(anim.logic), f"{label}: {len(loose(anim.logic))} fall off without the lift")
     bp = Blueprint()
     anim = sign_animation(bp, "ab", logic_pos=(20, 3, 1))
     check([p.pos for p in (anim.logic[1], anim.enable, anim.switch)] == [Pos(20, 3, 1), Pos(19, 3, 1), Pos(18, 3, 1)],

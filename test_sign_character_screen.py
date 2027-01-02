@@ -5,6 +5,8 @@ import sys
 from collections import Counter
 from contextlib import redirect_stdout
 from io import StringIO
+from itertools import product
+from operator import add
 
 from numpy import ndenumerate, ndindex
 
@@ -23,6 +25,7 @@ GAME_PX = {**_BLANK_PX, **_LETTER_PX, **dict.fromkeys("0123456789", 27), "l": 13
 TINY_INK = {".": (13, 3, 10, 0, 7), "\u2e33": (13, 3, 10, 7, 14), "\u00b7": (13, 3, 10, 14, 21), "\u0348": (0, -6, 6, -11, -3),
             "\u0329": (0, -3, 3, -11, -3)}
 TINY_PITCH = 7, 67 / 9  # px from a pixel to the next one
+SIDES = (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)
 # (character code, pixel 5 * y + x) pairs for test_minimum
 PAIRS_ALL = [
     (33, 17), (34, 16), (39, 7), (40, 26), (45, 24), (46, 31), (47, 22), (61, 28), (62, 36), (76, 10),
@@ -108,6 +111,38 @@ def mounted(driver, gate):
     Switch has two lights to its right, a green one at the back and a red one at the front, so green is at the top."""
     [(x, y, z)], [ahead] = cells_of(gate), cells_of(driver)
     return ahead == (x, y - 1, z) and axes_of(driver) == ([1, 0, 0], [0, -1, 0], [0, 0, -1])
+
+
+def loose(parts):
+    """The parts that fall off when the lift is taken away: the ones that don't hold to the largest group. Two parts hold to
+    each other if a face of one rests on a face of the other: any face of the blocks and the logic, the base of a Switch or
+    a Button, and the back of a sign. What is inside of a block doesn't hold to it."""
+    stacks, faces, groups = {}, {}, []  # the parts of a stack fill the same blocks, so they touch the same things
+    for part in parts:
+        _, up, ahead = axes_of(part)
+        away = up if isinstance(part, (Switch, Button)) else ahead if isinstance(part, SmallDigitalSign) else None
+        stacks.setdefault((frozenset(cells_of(part)), away and tuple(-step for step in away)), []).append(part)
+    for cells, only in stacks:
+        for cell, side in product(cells, [only] if only else SIDES):
+            if (face := tuple(map(add, cell, side))) not in cells:
+                faces.setdefault((cell, face), []).append((cells, only))
+    touching = {stack: set() for stack in stacks}
+    for (cell, face), here in faces.items():
+        for stack in here:
+            touching[stack].update(faces.get((face, cell), ()))
+    while touching:
+        stack, more = touching.popitem()
+        if not more:
+            groups += [[part] for part in stacks[stack]]
+            continue
+        group = list(stacks[stack])
+        while more:
+            if (stack := more.pop()) in touching:
+                group += stacks[stack]
+                more |= touching.pop(stack)
+        groups.append(group)
+    largest = max(groups, key=len)
+    return [part for group in groups if group is not largest for part in group]
 
 
 def width_px(text):
@@ -306,14 +341,8 @@ def test_layout():
             if screen.backdrop:  # the text is drawn 0.1 block in front of the signs' cells
                 check(screen.backdrop.pos.y == screen.signs[0, 0, 0].pos.y - bool(module),
                       f"{label}: the window is in the layer of the signs, and a plain backdrop right behind them")
-            if screen.backdrop:  # all in one piece
-                seen, todo = set(), [next(iter(filled))]
-                while todo:
-                    x, y, z = cell = todo.pop()
-                    if cell in filled and cell not in seen:
-                        seen.add(cell)
-                        todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
-                check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+            if screen.backdrop:
+                check(not loose(parts), f"{label}: {len(loose(parts))} parts fall off without the lift")
     bp = Blueprint()
     screen = sign_character_screen(bp, 2, 1, module=None, logic_pos=(40, 3, 2), panel_pos=(50, 1, 7))
     check(screen.logic[0].pos == Pos(40, 3, 2) and screen.char_input[7, 1].pos == Pos(50, 1, 7), "logic_pos and panel_pos")
@@ -472,13 +501,7 @@ def test_tiny_module():
             code, index = ([o.pos.x for _, o in gates[::-1]] for gates in (screen.char_input, screen.index_input))
             order = code + [screen.write.pos.x] + ([screen.cursor.pos.x] if screen.cursor else []) + index
             check(order == list(range(order[0], order[0] + len(order))), f"{label}: the pins side by side, high bits on the left")
-            seen, todo = set(), [next(iter(filled))]  # all in one piece
-            while todo:
-                x, y, z = cell = todo.pop()
-                if cell in filled and cell not in seen:
-                    seen.add(cell)
-                    todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
-            check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+            check(not loose(parts), f"{label}: {len(loose(parts))} parts fall off without the lift")
             # Each label over its pin, with a block between it and the bezel, which sticks out
             check(min(z for _, _, z in bezel) == screen.char_input[0, 0].pos.z + 3, f"{label}: the bezel hides the labels")
             px, (*empty, names) = PX_BLOCKS["small"], tags.text.split("\n")

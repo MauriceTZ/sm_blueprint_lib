@@ -164,7 +164,7 @@ The game centers a text on its widest line but measures it *without its blanks*,
 tv = sm.sign_video(bp, "clip.mp4", cols=64, colors=32, pos=None)  # a GIF, a video (needs PyAV) or a list of pictures
 # tv.switch turns it on and off; anything else can drive it too: sm.connect(button, tv.enable)
 ```
-With `pos=None` the TV stands on the ground. The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. A line of text is as tall as 6 pixels, and a sign draws two of every 6 rows if they are solid, or one if they have fills. So a frame takes 3 signs for each color of text, or 6, whatever its size, and a Timer:
+With `pos=None` the TV stands on the ground. The text shows right on the surface of a black screen, with the signs and the logic, glitch-welded, inside its bezel. They hold to the back of the TV, a layer of blocks behind everything: a part doesn't hold to the block that it is inside of, only to what touches one of its faces, and the ones that hold to nothing jump out as soon as the lift is taken away. A line of text is as tall as 6 pixels, and a sign draws two of every 6 rows if they are solid, or one if they have fills. So a frame takes 3 signs for each color of text, or 6, whatever its size, and a Timer:
 
 | `colors` | signs per frame | |
 |---|---|---|

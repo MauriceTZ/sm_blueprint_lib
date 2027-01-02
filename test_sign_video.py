@@ -19,7 +19,7 @@ from src.sm_blueprint_lib.sign_grid import _BLANK_PX
 from src.sm_blueprint_lib.sign_pixels import (_EYE, _LONGEST, _PIXEL, _SIGN, _STEP, _TONES, _join, _paint, _plan, _shades, _shown,
                                               _split)
 from test_sign_animation import check, check_shown, failures, timelines
-from test_sign_character_screen import cells_of, mounted
+from test_sign_character_screen import cells_of, loose, mounted
 
 FILL_OF = {marks: fill for fill, (_, marks) in enumerate(PIXEL_FILLS)}
 # The marks at the two stops of the pen in a solid pixel, and how far over the middle of its line the pixels are, in px:
@@ -550,13 +550,10 @@ def test_tv():
             check((tv.switch is not None) == options.get("switch", True) and (tv.switch is None or mounted(tv.switch, tv.enable)), f"{label}: the Switch")
             [(x, y, z)] = cells_of(tv.enable)
             check(z < side.pos.z and not any((x, k, z) in filled for k in range(y - 9, y - 1)), f"{label}: enable out of reach")
-            seen, todo = set(), [next(iter(filled))]  # all in one piece
-            while todo:
-                x, y, z = cell = todo.pop()
-                if cell in filled and cell not in seen:
-                    seen.add(cell)
-                    todo += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
-            check(len(seen) == len(filled), f"{label}: {len(filled) - len(seen)} blocks not attached to the rest")
+            # Its back is flat, and with it nothing falls off without the lift
+            back = others.pop()
+            check(cells_of(back) == {(x, pos.y, z) for block in [screen, side, *others] for x, _, z in cells_of(block)}, f"{label}: the back is {back}")
+            check(not loose(parts), f"{label}: {len(loose(parts))} parts fall off without the lift")
         # On the ground, for pos=None, and the same otherwise
         there, here = Blueprint(), Blueprint()
         sign_video(there, frames, pos=pos), sign_video(here, frames, pos=None)
@@ -568,7 +565,7 @@ def test_tv():
     bp, picture = Blueprint(), image([range(0, 256, 4)] * 36)
     tv = sign_video(bp, [picture, picture.rotate(180)], 32, frame_ticks=5, colors=["FFFFFF", "606060"], steady=0.01, backdrop="101010", bezel="808080")
     check(tv.frame_ticks == 5 and len(tv.frames) == 2 and {s.color for s in tv.frames[0]} == {"FFFFFF", "606060"}, "from pictures")
-    check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 4, "colors of the TV")
+    check([block.color for block in tv.screen] == ["101010"] + ["808080"] * 5, "colors of the TV")
     noisy = [image([[rng.randrange(195, 205) for _ in range(120)] for _ in range(72)]) for _ in range(4)]
     still, moving = (sign_video(Blueprint(), noisy, 60, **options) for options in ({}, {"steady": 0}))
     count = [len({builtins.id(s) for frame in tv.frames for s in frame}) for tv in (still, moving)]

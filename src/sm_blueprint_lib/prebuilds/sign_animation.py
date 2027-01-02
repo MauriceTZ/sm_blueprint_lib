@@ -13,7 +13,8 @@ Layers that repeat share their sign: an OR gate for the ones that are in the sam
 the Timers of all of them, so a held frame, a frame that comes back or a background that stays
 costs no extra signs.
 The logic is glitch-welded by default (doglitchweld): all of it in one block behind the signs,
-except `enable` and its Switch, which stay within reach next to it.
+except `enable` and its Switch, which stay within reach next to it. What touches nothing else
+falls off, or jumps out of where it is, as soon as the lift is taken away, so all of it touches.
 """
 import math
 from dataclasses import dataclass, field
@@ -62,6 +63,16 @@ def delay_timers(src, ticks: int, place) -> list:
     return timers
 
 
+def _in_rows(parts, pos, width):
+    """Puts logic in rows of `width` places, one over another. A place is 2 blocks tall: for a Timer, or for two gates.
+    Each row rests on the one under it as long as no place in it has just one gate, but for the last one of all."""
+    half = 0
+    for part in parts:
+        place = half // 2
+        part.pos = pos + (place % width, 0, place // width * 2 + half % 2)
+        half += 2 if isinstance(part, Timer) else 1
+
+
 def _layers(frame, color):
     """A frame as [(text, color, (blocks right, blocks up) to move its sign)]: a text alone uses the default color."""
     if isinstance(frame, str):
@@ -86,7 +97,7 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
     switch: also make a Switch wired to `enable`, on its left. Anything else can be wired to it
         too (connect(part, animation.enable)).
     doglitchweld: put the logic in one spot, as in midi_converter, with `enable` and the Switch
-        apart on its left. If not, it goes in rows of `logic_width` parts.
+        apart on its left. If not, it goes in rows of `logic_width` Timers, and then of gates.
     align: if every text is grid text (sign_grid.GRID_CHARS and blanks), make all of them line
         up cell by cell (sign_grid.align_grid).
     center: then also move the signs (whole blocks, along x) and add leading blanks so that the
@@ -126,21 +137,17 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         it = iter(texts)
         layered = [[(next(it), *rest) for _, *rest in layers] for layers in layered]
 
-    # Logic: behind the signs, in one spot or in rows 2 blocks apart, as Timers are 2 tall. A
-    # single frame only takes enable, so there is nothing to weld
+    # Logic: behind the signs, in one spot, or in rows once it is made. A single frame only takes
+    # enable, so there is nothing to weld
     if logic_pos is None:
         right = next((move[0] for layers in layered for *_, move in layers), 0)
         logic_pos = sign_pos + (right, 1, 0)
     logic_pos = check_pos(logic_pos)
     n, d = len(layered), frame_ticks
     weld = doglitchweld and (n > 1 or len(layered[0]) > MAX_CONNECTIONS)
-    count = 0
 
     def place():
-        nonlocal count
-        cell = logic_pos + ((0, 0, 0) if weld else (count % logic_width, 0, count // logic_width * 2))
-        count += 1
-        return cell
+        return logic_pos
 
     logic = []
 
@@ -148,8 +155,9 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         logic.append(part)
         return part
 
+    apart = weld or enable_pos is not None  # or `enable` is the first one in the rows
     if enable_pos is None:
-        enable_pos = logic_pos + (-1, 0, 0) if weld else place()
+        enable_pos = logic_pos + (-1, 0, 0) if weld else logic_pos
     enable = new(LogicGate(check_pos(enable_pos), "FFFFFF", "or"))
     made_switch = Switch(enable.pos + (-1, 0, 0), "222222") if switch else None
     if made_switch:
@@ -163,6 +171,10 @@ def sign_animation(bp: Blueprint, frames: Sequence, pos: Pos | Sequence = (0, 0,
         return made
 
     def add_all():
+        if not weld:
+            # `enable` has a gate over it, the first one that is made after it
+            first, rest = ([], logic[1:]) if apart else (logic[:2], logic[2:])
+            _in_rows(first + sorted(rest, key=lambda part: isinstance(part, LogicGate)), logic_pos, logic_width)
         # Signs that look alike together: the game compresses a blueprint to place it, and finds more in common
         bp.add(sorted(all_signs, key=lambda sign: (sign.color, sign.text)))
         bp.add(logic + ([made_switch] if made_switch else []))
